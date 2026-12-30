@@ -26,6 +26,26 @@ workflows:
           xcodebuild -version | tee /tmp/xcode; grep -q "Xcode 27.1" /tmp/xcode
           [ -x /opt/homebrew/opt/openssl@3/bin/openssl ] || HOMEBREW_NO_AUTO_UPDATE=1 brew install openssl@3
           /opt/homebrew/opt/openssl@3/bin/openssl version; df -h /; sysctl hw.memsize hw.ncpu
+      - name: Get Apple's Metal tools
+        script: |
+          set -e
+          for i in 1 2 3; do xcodebuild -downloadComponent MetalToolchain && break; [ $i = 3 ] && exit 1; sleep 15; done
+          # Mounted and linked once before the build, as Telegram does (build-system/Make/TartBuild.py): Xcode's own way fails at random
+          M=/Volumes/MetalToolchainCryptex
+          if [ ! -d $M ]; then
+            DMG="$(ls -t /System/Library/AssetsV2/com_apple_MobileAsset_MetalToolchain/*.asset/AssetData/Restore/*.dmg 2>/dev/null | head -n 1)"
+            [ -z "$DMG" ] || hdiutil attach "$DMG" -mountpoint $M -nobrowse -quiet || true
+          fi
+          REAL=$M/Metal.xctoolchain/usr/bin/metal
+          if [ -x $REAL ] && ! xcrun metal --version >/dev/null 2>&1; then
+            sudo ln -sf $REAL "$(xcode-select -p)/Toolchains/XcodeDefault.xctoolchain/usr/bin/metal"
+          fi
+          # the same bare environment as in the build
+          printf '#include <metal_stdlib>\nusing namespace metal;\nfragment float4 f() { return float4(1); }\n' > /tmp/t.metal
+          env - PATH=/bin:/usr/bin:/usr/local/bin APPLE_SDK_PLATFORM=iPhoneOS APPLE_SDK_VERSION_OVERRIDE=27.1 ZERO_AR_DATE=1 \
+            /usr/bin/xcrun metal -c -target air64-apple-ios15.0 -ffast-math -o /tmp/t.air /tmp/t.metal
+          env - PATH=/bin:/usr/bin:/usr/local/bin /usr/bin/xcrun metallib -o /tmp/t.metallib /tmp/t.air
+          ls -la /tmp/t.metallib; echo "Metal works"
       - name: Bring back earlier work
         script: |
           mkdir -p "$SAVED" "$CACHE_DIR"; ls -la "$SAVED"
