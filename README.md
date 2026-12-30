@@ -4,6 +4,7 @@ An unofficial app built on [Telegram for iOS](https://github.com/TelegramMesseng
 
 The build takes Telegram's source at the commit in `upstream.txt` and applies the changes in `scripts/prepare.py`.
 Run it from **Actions > Build Shelfgram for iPhone**. It needs one repository secret, `TELEGRAM_API_ID`.
+Or build on [codemagic.io](https://codemagic.io) with `codemagic.yaml`; it needs `TELEGRAM_API_ID` in a variable group named `telegram`.
 
 The built file holds a placeholder instead of the API hash, so it cannot log in as it is. Put your own hash from
 https://my.telegram.org/apps in with `python scripts/insert_key.py built.ipa Shelfgram.ipa local.properties`, then sign and install it.

@@ -1,0 +1,83 @@
+# Builds Shelfgram for iPhone on codemagic.io. Started by hand only.
+# One build may take at most 120 minutes there and work is only kept from builds that end well, so the build stops itself
+# in time, keeps what is compiled and says so in RESULT.txt. Starting it again goes on from there.
+workflows:
+  shelfgram-iphone:
+    name: Shelfgram for iPhone
+    instance_type: mac_mini_m2
+    max_build_duration: 120
+    environment:
+      groups:
+        - telegram # TELEGRAM_API_ID
+      vars:
+        SOURCE_DIR: /Users/Shared/telegram-ios
+        CACHE_DIR: /Users/Shared/bazel-cache
+        SAVED: /Users/Shared/shelfgram-saved
+      xcode: 27.1
+    cache:
+      cache_paths:
+        - /Users/Shared/shelfgram-saved
+    scripts:
+      - name: Check the machine
+        script: |
+          set -e
+          date +%s > /tmp/started
+          case "$TELEGRAM_API_ID" in ''|*[!0-9]*) echo "Add TELEGRAM_API_ID (numbers only) to the group 'telegram' in Codemagic"; exit 1;; esac
+          xcodebuild -version | tee /tmp/xcode; grep -q "Xcode 27.1" /tmp/xcode
+          [ -x /opt/homebrew/opt/openssl@3/bin/openssl ] || HOMEBREW_NO_AUTO_UPDATE=1 brew install openssl@3
+          /opt/homebrew/opt/openssl@3/bin/openssl version; df -h /; sysctl hw.memsize hw.ncpu
+      - name: Bring back earlier work
+        script: |
+          mkdir -p "$SAVED" "$CACHE_DIR"; ls -la "$SAVED"
+          if [ -f "$SAVED/bazel.tar.zst" ]; then
+            tar --zstd -xf "$SAVED/bazel.tar.zst" -C "$CACHE_DIR" || { echo "The saved work can't be read, starting fresh"; rm -rf "$CACHE_DIR"; mkdir -p "$CACHE_DIR"; }
+          fi
+          du -sh "$CACHE_DIR"
+      - name: Get Telegram's source
+        script: |
+          set -e
+          COMMIT=$(cat upstream.txt); mkdir -p "$SOURCE_DIR"; cd "$SOURCE_DIR"; git init -q
+          git remote add origin https://github.com/TelegramMessenger/Telegram-iOS.git
+          git fetch -q --depth 1 origin "$COMMIT"; git checkout -q FETCH_HEAD
+          for i in 1 2 3; do git submodule update --init --recursive --depth 1 --jobs 4 && break; [ $i = 3 ] && exit 1; sleep 15; done
+      - name: Turn it into Shelfgram
+        script: |
+          set -e
+          export PATH="/opt/homebrew/opt/openssl@3/bin:$PATH"
+          python3 scripts/prepare.py "$SOURCE_DIR"
+          python3 scripts/make_profiles.py "$SOURCE_DIR"
+      - name: Build
+        script: |
+          OUT="$CM_BUILD_DIR/out"; mkdir -p "$OUT"; cd "$SOURCE_DIR"
+          python3 build-system/Make/ImportCertificates.py --path build-system/shelfgram-codesigning/certs || exit 1
+          BEGAN=$(date +%s); STOP=$(( $(cat /tmp/started) + 95 * 60 )); rm -f /tmp/stopped
+          python3 -u build-system/Make/Make.py --bazelUserRoot=/private/var/tmp/_bazel_containerhost --cacheDir="$CACHE_DIR" build \
+            --configurationPath=build-system/shelfgram.json --codesigningInformationPath=build-system/shelfgram-codesigning \
+            --configuration=release_arm64 --buildNumber=$((50000 + ${PROJECT_BUILD_NUMBER:-1})) &
+          MAKE=$!
+          while kill -0 $MAKE 2>/dev/null; do
+            if [ "$(date +%s)" -ge $STOP ]; then
+              touch /tmp/stopped; echo "Time is nearly up: stopping to keep what is done"
+              pkill -INT -f bazel; sleep 40; pkill -9 -f bazel; kill $MAKE 2>/dev/null; break
+            fi
+            sleep 10
+          done
+          wait $MAKE; CODE=$?
+          TOOK=$(( ($(date +%s) - BEGAN) / 60 ))
+          if [ -f /tmp/stopped ]; then
+            echo "NOT FINISHED after $TOOK minutes. Start the build again: it goes on from here." > "$OUT/RESULT.txt"
+          elif [ $CODE = 0 ] && cp bazel-bin/Telegram/Telegram.ipa "$OUT/Shelfgram-without-key.ipa"; then
+            echo "FINISHED in $TOOK minutes." > "$OUT/RESULT.txt"
+          else
+            echo "FAILED after $TOOK minutes (code $CODE). The reason is in the Build step's log." > "$OUT/RESULT.txt"
+            [ $TOOK -lt 10 ] && { cat "$OUT/RESULT.txt"; exit 1; }  # a late failure still ends well, so that the work is kept
+          fi
+          cat "$OUT/RESULT.txt"
+      - name: Keep the work for next time
+        script: |
+          du -sh "$CACHE_DIR"; df -h /
+          tar --zstd --options zstd:compression-level=6 -cf "$SAVED/new.zst" -C "$CACHE_DIR" . && mv "$SAVED/new.zst" "$SAVED/bazel.tar.zst"
+          rm -f "$SAVED/new.zst"; ls -la "$SAVED"; cat "$CM_BUILD_DIR/out/RESULT.txt"
+    artifacts:
+      - out/*.ipa
+      - out/RESULT.txt
