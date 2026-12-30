@@ -1,6 +1,7 @@
 """Turns a checkout of Telegram-iOS (path given as argument) into Shelfgram. Stops if the source is not as expected."""
 import json, os, re, shutil, sys
 from pathlib import Path
+import look
 SRC, HERE = Path(sys.argv[1]), Path(__file__).resolve().parent.parent
 BUNDLE, TEAM = 'com.shelfgram.app', 'SHELFGRAM0'      # Sideloadly replaces both when it signs
 PLACEHOLDER_HASH = '5be1f6a000000000000000005be1f6a0'  # the real API hash is put in after the build, off GitHub
@@ -13,7 +14,9 @@ def edit(name, *pairs):
     p.write_bytes(t.encode('utf-8'))
 
 edit('Telegram/BUILD', ('<key>CFBundleDisplayName</key>\n    <string>Telegram</string>\n    """\n)\n\nplist_fragment(\n    name = "MtProtoKitInfoPlist"',
-                        '<key>CFBundleDisplayName</key>\n    <string>Shelfgram</string>\n    """\n)\n\nplist_fragment(\n    name = "MtProtoKitInfoPlist"'))
+                        '<key>CFBundleDisplayName</key>\n    <string>Shelfgram</string>\n    """\n)\n\nplist_fragment(\n    name = "MtProtoKitInfoPlist"'),
+    ('    <key>CFBundleDisplayName</key>\n    <string>Telegram</string>\n    <key>CFBundleIdentifier</key>\n    <string>{telegram_bundle_id}</string>\n    <key>CFBundleName</key>\n    <string>Telegram</string>\n    <key>CFBundlePackageType</key>',
+     '    <key>CFBundleDisplayName</key>\n    <string>Shelfgram</string>\n    <key>CFBundleIdentifier</key>\n    <string>{telegram_bundle_id}</string>\n    <key>CFBundleName</key>\n    <string>Shelfgram</string>\n    <key>CFBundlePackageType</key>'))
 # A re-signed app may not get the shared container; Telegram then stops with "Error 2". Use the app's own folder instead.
 edit('submodules/TelegramUI/Sources/AppDelegate.swift', (
     'let maybeAppGroupUrl = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroupName)\n',
@@ -40,4 +43,5 @@ if not re.fullmatch(r'\d+', api_id): sys.exit('TELEGRAM_API_ID must be a number'
     'bundle_id': BUNDLE, 'api_id': api_id, 'api_hash': PLACEHOLDER_HASH, 'team_id': TEAM, 'is_internal_build': 'false',
     'is_appstore_build': 'false', 'appstore_id': '0', 'app_specific_url_scheme': 'tg', 'premium_iap_product_id': '',
     'enable_siri': False, 'enable_icloud': False}))
+look.apply(SRC, HERE, edit)
 print('Shelfgram source ready')
