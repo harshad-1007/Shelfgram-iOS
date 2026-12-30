@@ -46,6 +46,14 @@ workflows:
             /usr/bin/xcrun metal -c -target air64-apple-ios15.0 -ffast-math -o /tmp/t.air /tmp/t.metal
           env - PATH=/bin:/usr/bin:/usr/local/bin /usr/bin/xcrun metallib -o /tmp/t.metallib /tmp/t.air
           ls -la /tmp/t.metallib; echo "Metal works"
+      - name: Clear the way for the td library
+        script: |
+          set -e
+          # Its build runs with a bare PATH: it finds ccache but can't start it, and without sysctl it starts unlimited jobs
+          for d in /opt/homebrew/bin /usr/local/bin /opt/local/bin $(which -a ccache 2>/dev/null | xargs -n1 dirname); do sudo rm -f "$d/ccache"; done
+          if which ccache; then echo "ccache is still there"; exit 1; fi
+          sudo mkdir -p /usr/local/bin; sudo ln -sf /usr/sbin/sysctl /usr/local/bin/sysctl
+          env - PATH=/bin:/usr/bin:/usr/local/bin sysctl -n hw.ncpu
       - name: Bring back earlier work
         script: |
           mkdir -p "$SAVED" "$CACHE_DIR"; ls -la "$SAVED"
@@ -71,7 +79,7 @@ workflows:
           OUT="$CM_BUILD_DIR/out"; mkdir -p "$OUT"; cd "$SOURCE_DIR"
           python3 build-system/Make/ImportCertificates.py --path build-system/shelfgram-codesigning/certs || exit 1
           BEGAN=$(date +%s); STOP=$(( $(cat /tmp/started) + 95 * 60 )); rm -f /tmp/stopped
-          python3 -u build-system/Make/Make.py --bazelUserRoot=/private/var/tmp/_bazel_containerhost --cacheDir="$CACHE_DIR" build \
+          python3 -u build-system/Make/Make.py --bazelUserRoot=/private/var/tmp/_bazel_containerhost --cacheDir="$CACHE_DIR" build --continueOnError \
             --configurationPath=build-system/shelfgram.json --codesigningInformationPath=build-system/shelfgram-codesigning \
             --configuration=release_arm64 --buildNumber=$((50000 + ${PROJECT_BUILD_NUMBER:-1})) &
           MAKE=$!
@@ -97,7 +105,9 @@ workflows:
         script: |
           du -sh "$CACHE_DIR"; df -h /
           tar --zstd --options zstd:compression-level=6 -cf "$SAVED/new.zst" -C "$CACHE_DIR" . && mv "$SAVED/new.zst" "$SAVED/bazel.tar.zst"
-          rm -f "$SAVED/new.zst"; ls -la "$SAVED"; cat "$CM_BUILD_DIR/out/RESULT.txt"
+          rm -f "$SAVED/new.zst"; ls -la "$SAVED"
+          echo "Saved for next time: $(du -sm "$SAVED" | cut -f1) MB (Codemagic keeps it only below 3000 MB)" >> "$CM_BUILD_DIR/out/RESULT.txt"
+          cat "$CM_BUILD_DIR/out/RESULT.txt"
     artifacts:
       - out/*.ipa
       - out/RESULT.txt
