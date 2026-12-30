@@ -1,7 +1,7 @@
 """Turns a checkout of Telegram-iOS (path given as argument) into Shelfgram. Stops if the source is not as expected."""
 import json, os, re, shutil, sys
 from pathlib import Path
-import look
+import look, features
 SRC, HERE = Path(sys.argv[1]), Path(__file__).resolve().parent.parent
 BUNDLE, TEAM = 'com.shelfgram.app', 'SHELFGRAM0'      # Sideloadly replaces both when it signs
 PLACEHOLDER_HASH = '5be1f6a000000000000000005be1f6a0'  # the real API hash is put in after the build, off GitHub
@@ -44,4 +44,5 @@ if not re.fullmatch(r'\d+', api_id): sys.exit('TELEGRAM_API_ID must be a number'
     'is_appstore_build': 'false', 'appstore_id': '0', 'app_specific_url_scheme': 'tg', 'premium_iap_product_id': '',
     'enable_siri': False, 'enable_icloud': False}))
 look.apply(SRC, HERE, edit)
+features.apply(SRC, HERE, edit)
 print('Shelfgram source ready')

@@ -1,0 +1,672 @@
+import Foundation
+import UIKit
+import AVFoundation
+import SwiftSignalKit
+import TelegramCore
+import AccountContext
+
+private func integer(_ value: Any?) -> Int64 {
+    if let value = value as? NSNumber {
+        return value.int64Value
+    }
+    if let value = value as? String {
+        return Int64(value) ?? 0
+    }
+    return 0
+}
+
+private func boolean(_ value: Any?) -> Bool {
+    return (value as? NSNumber)?.boolValue ?? false
+}
+
+/// Somebody who uses Flicks.
+final class FlickAuthor {
+    let id: Int64
+    let name: String
+    let username: String
+    let photo: String
+    let me: Bool
+    var following: Bool
+    var blocked: Bool
+    var followers: Int
+    let followings: Int
+    let likes: Int
+    let flicks: Int
+
+    init(_ json: [String: Any]) {
+        self.id = integer(json["id"])
+        self.name = json["name"] as? String ?? ""
+        self.username = json["username"] as? String ?? ""
+        self.photo = json["photo"] as? String ?? ""
+        self.me = boolean(json["me"])
+        self.following = boolean(json["following"])
+        self.blocked = boolean(json["blocked"])
+        self.followers = Int(integer(json["followers"]))
+        self.followings = Int(integer(json["followings"]))
+        self.likes = Int(integer(json["likes"]))
+        self.flicks = Int(integer(json["reels"]))
+    }
+}
+
+/// One short video.
+public final class Flick {
+    let id: String
+    let caption: String
+    let status: String
+    let error: String
+    let size: CGSize
+    let milliseconds: Int64
+    let created: Int64
+    let video: String
+    let videoLow: String
+    let cover: String
+    let link: String
+    var likes: Int
+    var comments: Int
+    let views: Int
+    var liked: Bool
+    var saved: Bool
+    let user: FlickAuthor
+
+    init(_ json: [String: Any]) {
+        self.id = json["id"] as? String ?? ""
+        self.caption = json["caption"] as? String ?? ""
+        self.status = json["status"] as? String ?? ""
+        self.error = json["error"] as? String ?? ""
+        self.size = CGSize(width: CGFloat(integer(json["w"])), height: CGFloat(integer(json["h"])))
+        self.milliseconds = integer(json["ms"])
+        self.created = integer(json["created"])
+        self.video = json["video"] as? String ?? ""
+        self.videoLow = json["video_low"] as? String ?? ""
+        self.cover = json["cover"] as? String ?? ""
+        self.link = json["link"] as? String ?? ""
+        self.likes = Int(integer(json["likes"]))
+        self.comments = Int(integer(json["comments"]))
+        self.views = Int(integer(json["views"]))
+        self.liked = boolean(json["liked"])
+        self.saved = boolean(json["saved"])
+        self.user = FlickAuthor(json["user"] as? [String: Any] ?? [:])
+    }
+}
+
+final class FlickComment {
+    let id: Int64
+    let text: String
+    let created: Int64
+    let user: FlickAuthor
+
+    init(_ json: [String: Any]) {
+        self.id = integer(json["id"])
+        self.text = json["text"] as? String ?? ""
+        self.created = integer(json["created"])
+        self.user = FlickAuthor(json["user"] as? [String: Any] ?? [:])
+    }
+}
+
+/// A new Flick on its way to the server.
+final class FlicksUpload {
+    enum State {
+        case preparing
+        case sending
+        case processing
+        case done
+        case failed
+    }
+
+    let source: URL
+    let caption: String
+    var prepared: URL?
+    var state: State = .preparing
+    var progress: Float = 0.0
+    var error: String = ""
+    var flick: Flick?
+
+    init(source: URL, caption: String) {
+        self.source = source
+        self.caption = caption
+    }
+}
+
+/// Everything the app asks the Flicks server, one object per account. Used on the main thread only.
+public final class FlicksController {
+    static let uploadsChanged = Notification.Name("ShelfgramFlicksUploadsChanged")
+    static let maximumDuration: Double = 179.0
+    static let maximumSize: Int64 = 300 * 1024 * 1024
+
+    private static var all: [Int64: FlicksController] = [:]
+    private static let session: URLSession = {
+        let configuration = URLSessionConfiguration.default
+        configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
+        configuration.timeoutIntervalForRequest = 15.0
+        return URLSession(configuration: configuration)
+    }()
+
+    public static func get(_ context: AccountContext) -> FlicksController {
+        let id = context.account.peerId.id._internalGetInt64Value()
+        if let current = self.all[id] {
+            current.context = context
+            return current
+        }
+        if self.all.isEmpty {
+            try? FileManager.default.removeItem(at: self.uploadFolder)
+        }
+        let result = FlicksController(context: context, userId: id)
+        self.all[id] = result
+        return result
+    }
+
+    static var uploadFolder: URL {
+        return FileManager.default.temporaryDirectory.appendingPathComponent("flicks-upload", isDirectory: true)
+    }
+
+    private weak var context: AccountContext?
+    let userId: Int64
+    private var token: String?
+    private var loginWaiting: [(String?) -> Void] = []
+    private(set) var uploads: [FlicksUpload] = []
+    private var known: [Int64: FlickAuthor] = [:]
+    private var knownAsked: [Int64: Double] = [:]
+
+    private init(context: AccountContext, userId: Int64) {
+        self.context = context
+        self.userId = userId
+    }
+
+    // MARK: the server's address
+
+    static var server: String {
+        if let saved = UserDefaults.standard.string(forKey: "shelfgram_flicks_server"), !saved.isEmpty {
+            return saved
+        }
+        return Bundle.main.object(forInfoDictionaryKey: "ShelfgramServer") as? String ?? ""
+    }
+
+    static func setServer(_ value: String) {
+        var address = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !address.isEmpty && !address.lowercased().hasPrefix("http://") && !address.lowercased().hasPrefix("https://") {
+            address = "http://" + address
+        }
+        while address.hasSuffix("/") {
+            address.removeLast()
+        }
+        UserDefaults.standard.set(address, forKey: "shelfgram_flicks_server")
+        for (_, controller) in self.all {
+            controller.token = nil
+            controller.known.removeAll()
+            controller.knownAsked.removeAll()
+        }
+    }
+
+    static func url(_ path: String) -> URL? {
+        if path.isEmpty {
+            return nil
+        }
+        if path.hasPrefix("http://") || path.hasPrefix("https://") {
+            return URL(string: path)
+        }
+        return URL(string: self.server + path)
+    }
+
+    /// A link to a home address opens for nobody else, so it is not put into messages.
+    static var serverIsPublic: Bool {
+        guard let host = URL(string: self.server)?.host?.lowercased() else {
+            return false
+        }
+        if host == "localhost" || !host.contains(".") || host.contains(":") {
+            return false
+        }
+        let parts = host.components(separatedBy: ".").map { Int($0) }
+        if parts.count == 4, let first = parts[0], let second = parts[1], parts[2] != nil, parts[3] != nil {
+            if first == 10 || first == 127 || (first == 192 && second == 168) || (first == 172 && second >= 16 && second <= 31) {
+                return false
+            }
+        }
+        return true
+    }
+
+    static func errorText(_ error: String) -> String {
+        switch error {
+        case "network":
+            return "Can't reach the Flicks server."
+        case "sign_in":
+            return "Could not sign in to Flicks."
+        case "banned":
+            return "Your account can't use Flicks."
+        case "too_fast":
+            return "Too many at once. Try again in a while."
+        case "too_big":
+            return "This video is too big."
+        case "too_long":
+            return "This video is too long."
+        case "not_found", "blocked":
+            return "This is no longer available."
+        case "not_video", "bad_video", "too_short":
+            return "This video can't be used."
+        default:
+            return "Something went wrong. Try again."
+        }
+    }
+
+    // MARK: requests
+
+    private static func send(_ method: String, _ path: String, token: String?, body: [String: Any]?, completion: @escaping ([String: Any]?, Int, String?) -> Void) {
+        guard !self.server.isEmpty, let url = URL(string: self.server + path) else {
+            DispatchQueue.main.async {
+                completion(nil, 0, "network")
+            }
+            return
+        }
+        var request = URLRequest(url: url)
+        request.httpMethod = method
+        if let token {
+            request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
+        }
+        if let body {
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.httpBody = try? JSONSerialization.data(withJSONObject: body, options: [])
+        }
+        self.session.dataTask(with: request, completionHandler: { data, response, _ in
+            let answer = FlicksController.read(data, response)
+            DispatchQueue.main.async {
+                completion(answer.0, answer.1, answer.2)
+            }
+        }).resume()
+    }
+
+    private static func read(_ data: Data?, _ response: URLResponse?) -> ([String: Any]?, Int, String?) {
+        guard let response = response as? HTTPURLResponse else {
+            return (nil, 0, "network")
+        }
+        var json: [String: Any]?
+        if let data {
+            json = (try? JSONSerialization.jsonObject(with: data, options: [])) as? [String: Any]
+        }
+        if response.statusCode == 200, let json {
+            return (json, 200, nil)
+        }
+        return (nil, response.statusCode, json?["error"] as? String ?? "server")
+    }
+
+    private func login(_ completion: @escaping (String?) -> Void) {
+        self.loginWaiting.append(completion)
+        if self.loginWaiting.count > 1 {
+            return
+        }
+        let finish: (String?) -> Void = { [weak self] error in
+            guard let self else {
+                return
+            }
+            let waiting = self.loginWaiting
+            self.loginWaiting.removeAll()
+            for f in waiting {
+                f(error)
+            }
+        }
+        let key = Bundle.main.object(forInfoDictionaryKey: "ShelfgramDevKey") as? String ?? ""
+        guard let context = self.context, !key.isEmpty else {
+            finish("sign_in")
+            return
+        }
+        let userId = self.userId
+        let _ = (context.engine.data.get(TelegramEngine.EngineData.Item.Peer.Peer(id: context.account.peerId))
+        |> deliverOnMainQueue).startStandalone(next: { [weak self] peer in
+            guard let peer, case let .user(user) = peer else {
+                finish("sign_in")
+                return
+            }
+            let who: [String: Any] = [
+                "id": userId,
+                "first_name": user.firstName ?? "",
+                "last_name": user.lastName ?? "",
+                "username": user.addressName ?? ""
+            ]
+            FlicksController.send("POST", "/v1/login", token: nil, body: ["dev_key": key, "user": who], completion: { json, _, error in
+                if let token = json?["token"] as? String {
+                    self?.token = token
+                    UserDefaults.standard.set(true, forKey: "shelfgram_flicks_used_\(userId)")
+                    finish(nil)
+                } else {
+                    finish(error ?? "sign_in")
+                }
+            })
+        })
+    }
+
+    func request(_ method: String, _ path: String, _ body: [String: Any]? = nil, completion: @escaping ([String: Any]?, String?) -> Void) {
+        self.withToken { [weak self] token, error in
+            guard let token else {
+                completion(nil, error)
+                return
+            }
+            FlicksController.send(method, path, token: token, body: body, completion: { json, status, error in
+                guard status == 401, let self else {
+                    completion(json, error)
+                    return
+                }
+                // signed out by the server: sign in anew, once
+                if self.token == token {
+                    self.token = nil
+                }
+                self.withToken { token, error in
+                    guard let token else {
+                        completion(nil, error)
+                        return
+                    }
+                    FlicksController.send(method, path, token: token, body: body, completion: { json, _, error in
+                        completion(json, error)
+                    })
+                }
+            })
+        }
+    }
+
+    private func withToken(_ completion: @escaping (String?, String?) -> Void) {
+        if let token = self.token {
+            completion(token, nil)
+            return
+        }
+        self.login { [weak self] error in
+            completion(self?.token, error ?? "sign_in")
+        }
+    }
+
+    private func requestFlicks(_ method: String, _ path: String, _ body: [String: Any]? = nil, completion: @escaping ([Flick]?, Bool, String) -> Void) {
+        self.request(method, path, body, completion: { json, error in
+            guard let json else {
+                completion(nil, false, error ?? "server")
+                return
+            }
+            let list = json["reels"] as? [[String: Any]] ?? []
+            completion(list.map { Flick($0) }, boolean(json["more"]), "")
+        })
+    }
+
+    func loadFeed(following: Bool, exclude: [String], completion: @escaping ([Flick]?, Bool, String) -> Void) {
+        self.requestFlicks("POST", "/v1/feed", ["tab": following ? "following" : "foryou", "exclude": Array(exclude.suffix(500))], completion: completion)
+    }
+
+    func loadUserFlicks(_ userId: Int64, before: Int64?, completion: @escaping ([Flick]?, Bool, String) -> Void) {
+        self.requestFlicks("GET", "/v1/users/\(userId)/reels" + (before.flatMap { "?before=\($0)" } ?? ""), completion: completion)
+    }
+
+    func loadSaved(offset: Int, completion: @escaping ([Flick]?, Bool, String) -> Void) {
+        self.requestFlicks("GET", "/v1/saved?offset=\(offset)", completion: completion)
+    }
+
+    func loadFlick(_ id: String, completion: @escaping (Flick?, String) -> Void) {
+        self.request("GET", "/v1/reels/\(id)", completion: { json, error in
+            completion(json.flatMap { Flick($0) }, error ?? "")
+        })
+    }
+
+    func loadUser(_ id: Int64, completion: @escaping (FlickAuthor?, String) -> Void) {
+        self.request("GET", "/v1/users/\(id)", completion: { [weak self] json, error in
+            let author = json.flatMap { FlickAuthor($0) }
+            if let author {
+                self?.known[id] = author
+            } else if error == "not_found" {
+                self?.known[id] = nil
+            }
+            completion(author, error ?? "")
+        })
+    }
+
+    func loadPeople(_ userId: Int64, followers: Bool, after: Int64?, completion: @escaping ([FlickAuthor]?, Bool, String) -> Void) {
+        let path = "/v1/users/\(userId)/" + (followers ? "followers" : "following") + (after.flatMap { "?after=\($0)" } ?? "")
+        self.request("GET", path, completion: { json, error in
+            guard let json else {
+                completion(nil, false, error ?? "server")
+                return
+            }
+            let list = json["users"] as? [[String: Any]] ?? []
+            completion(list.map { FlickAuthor($0) }, boolean(json["more"]), "")
+        })
+    }
+
+    func loadComments(_ flickId: String, before: Int64?, completion: @escaping ([FlickComment]?, Bool, String) -> Void) {
+        self.request("GET", "/v1/reels/\(flickId)/comments" + (before.flatMap { "?before=\($0)" } ?? ""), completion: { json, error in
+            guard let json else {
+                completion(nil, false, error ?? "server")
+                return
+            }
+            let list = json["comments"] as? [[String: Any]] ?? []
+            completion(list.map { FlickComment($0) }, boolean(json["more"]), "")
+        })
+    }
+
+    func addComment(_ flickId: String, text: String, completion: @escaping (FlickComment?, String) -> Void) {
+        self.request("POST", "/v1/reels/\(flickId)/comments", ["text": text], completion: { json, error in
+            completion(json.flatMap { FlickComment($0) }, error ?? "")
+        })
+    }
+
+    func watched(_ flickId: String, milliseconds: Int) {
+        self.request("POST", "/v1/reels/\(flickId)/view", ["ms": milliseconds], completion: { _, _ in })
+    }
+
+    // MARK: the row in a Telegram profile
+
+    /// People who never opened Flicks ask the server nothing about anybody.
+    public var isUsed: Bool {
+        return UserDefaults.standard.bool(forKey: "shelfgram_flicks_used_\(self.userId)")
+    }
+
+    /// What the profile row says, nil when this person is not on Flicks. `updated` is called when that changes.
+    public func profileText(userId: Int64, updated: @escaping () -> Void) -> String? {
+        guard self.isUsed else {
+            return nil
+        }
+        let now = CACurrentMediaTime()
+        if now - (self.knownAsked[userId] ?? -1000.0) > 30.0 {
+            self.knownAsked[userId] = now
+            let before = self.knownText(userId)
+            self.loadUser(userId, completion: { [weak self] _, _ in
+                if let self, self.knownText(userId) != before {
+                    updated()
+                }
+            })
+        }
+        return self.knownText(userId)
+    }
+
+    private func knownText(_ userId: Int64) -> String? {
+        guard let author = self.known[userId] else {
+            return nil
+        }
+        return author.followers == 1 ? "1 follower" : "\(flicksNumber(author.followers)) followers"
+    }
+
+    // MARK: a new Flick
+
+    private func changed() {
+        NotificationCenter.default.post(name: FlicksController.uploadsChanged, object: self)
+    }
+
+    /// `source` is the app's own copy of the video.
+    func upload(source: URL, caption: String) {
+        let upload = FlicksUpload(source: source, caption: caption)
+        self.uploads.append(upload)
+        self.start(upload)
+    }
+
+    func retry(_ upload: FlicksUpload) {
+        guard case .failed = upload.state else {
+            return
+        }
+        self.start(upload)
+    }
+
+    func dismiss(_ upload: FlicksUpload) {
+        self.uploads.removeAll(where: { $0 === upload })
+        try? FileManager.default.removeItem(at: upload.source)
+        if let prepared = upload.prepared {
+            try? FileManager.default.removeItem(at: prepared)
+        }
+        self.changed()
+    }
+
+    private func start(_ upload: FlicksUpload) {
+        upload.error = ""
+        upload.progress = 0.0
+        upload.state = .preparing
+        self.changed()
+
+        // the phone lets an app work on for a short while after it is left
+        let background = FlicksBox<UIBackgroundTaskIdentifier>(.invalid)
+        let endBackground: () -> Void = {
+            if background.value != .invalid {
+                UIApplication.shared.endBackgroundTask(background.value)
+                background.value = .invalid
+            }
+        }
+        background.value = UIApplication.shared.beginBackgroundTask(withName: "Flick", expirationHandler: {
+            endBackground()
+        })
+        let end: (String?) -> Void = { [weak self] error in
+            if let error {
+                upload.state = .failed
+                upload.error = error
+            } else {
+                upload.state = .done
+            }
+            self?.changed()
+            endBackground()
+        }
+
+        let proceed: (URL) -> Void = { [weak self] file in
+            // a fresh sign-in first: a refusal after 300 MB would be a pity
+            self?.request("GET", "/v1/saved?offset=0", completion: { json, error in
+                guard let self else {
+                    return
+                }
+                guard json != nil else {
+                    end(error ?? "server")
+                    return
+                }
+                self.transfer(upload, file: file, end: end)
+            })
+        }
+        if let prepared = upload.prepared {
+            proceed(prepared)
+            return
+        }
+        flicksPrepareVideo(upload.source, completion: { file in
+            guard let file else {
+                end("bad_video")
+                return
+            }
+            upload.prepared = file
+            proceed(file)
+        })
+    }
+
+    private func transfer(_ upload: FlicksUpload, file: URL, end: @escaping (String?) -> Void) {
+        let size = ((try? FileManager.default.attributesOfItem(atPath: file.path))?[.size] as? NSNumber)?.int64Value ?? 0
+        if size > FlicksController.maximumSize {
+            end("too_big")
+            return
+        }
+        let caption = upload.caption.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? ""
+        guard size > 0, let token = self.token, let url = URL(string: FlicksController.server + "/v1/reels?caption=" + caption) else {
+            end("server")
+            return
+        }
+        upload.state = .sending
+        self.changed()
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.timeoutInterval = 60.0
+        request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
+        request.setValue("video/mp4", forHTTPHeaderField: "Content-Type")
+        let observation = FlicksBox<NSKeyValueObservation?>(nil)
+        let task = FlicksController.session.uploadTask(with: request, fromFile: file, completionHandler: { [weak self] data, response, _ in
+            let answer = FlicksController.read(data, response)
+            DispatchQueue.main.async {
+                observation.value?.invalidate()
+                observation.value = nil
+                guard let json = answer.0 else {
+                    end(answer.2 ?? "server")
+                    return
+                }
+                upload.state = .processing
+                self?.changed()
+                self?.poll(upload, id: Flick(json).id, attempt: 0, end: end)
+            }
+        })
+        observation.value = task.observe(\.countOfBytesSent, changeHandler: { [weak self] task, _ in
+            let progress = Float(Double(task.countOfBytesSent) / Double(size))
+            DispatchQueue.main.async {
+                if case .sending = upload.state, progress - upload.progress >= 0.01 {
+                    upload.progress = min(1.0, progress)
+                    self?.changed()
+                }
+            }
+        })
+        task.resume()
+    }
+
+    private func poll(_ upload: FlicksUpload, id: String, attempt: Int, end: @escaping (String?) -> Void) {
+        if attempt >= 300 {
+            end("server")
+            return
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + (attempt < 20 ? 1.0 : 3.0), execute: { [weak self] in
+            self?.loadFlick(id, completion: { flick, error in
+                if let flick, flick.status == "ready" {
+                    upload.flick = flick
+                    end(nil)
+                } else if let flick, flick.status == "failed" {
+                    end(flick.error.isEmpty ? "bad_video" : flick.error)
+                } else if flick == nil && error != "network" {
+                    end(error)
+                } else {
+                    self?.poll(upload, id: id, attempt: attempt + 1, end: end)
+                }
+            })
+        })
+    }
+}
+
+final class FlicksBox<T> {
+    var value: T
+
+    init(_ value: T) {
+        self.value = value
+    }
+}
+
+func flicksNumber(_ value: Int) -> String {
+    func short(_ number: Double, _ suffix: String) -> String {
+        let tenths = Int(number * 10.0)
+        return tenths % 10 == 0 || tenths >= 1000 ? "\(tenths / 10)\(suffix)" : "\(tenths / 10).\(tenths % 10)\(suffix)"
+    }
+    if value >= 1_000_000 {
+        return short(Double(value) / 1_000_000.0, "M")
+    }
+    if value >= 1_000 {
+        return short(Double(value) / 1_000.0, "K")
+    }
+    return "\(value)"
+}
+
+/// Makes a plain mp4 of at most 1080p and three minutes, whatever the camera or another app recorded.
+private func flicksPrepareVideo(_ source: URL, completion: @escaping (URL?) -> Void) {
+    let asset = AVURLAsset(url: source)
+    let result = FlicksController.uploadFolder.appendingPathComponent(UUID().uuidString + ".mp4")
+    guard !asset.tracks(withMediaType: .video).isEmpty, let export = AVAssetExportSession(asset: asset, presetName: AVAssetExportPreset1920x1080) ?? AVAssetExportSession(asset: asset, presetName: AVAssetExportPresetMediumQuality) else {
+        completion(nil)
+        return
+    }
+    export.outputURL = result
+    export.outputFileType = .mp4
+    export.shouldOptimizeForNetworkUse = true
+    if asset.duration.seconds > FlicksController.maximumDuration {
+        export.timeRange = CMTimeRange(start: .zero, duration: CMTime(seconds: FlicksController.maximumDuration, preferredTimescale: 600))
+    }
+    export.exportAsynchronously(completionHandler: {
+        let done = export.status == .completed
+        DispatchQueue.main.async {
+            completion(done ? result : nil)
+        }
+    })
+}
