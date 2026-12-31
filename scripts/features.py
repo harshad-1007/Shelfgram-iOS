@@ -20,6 +20,7 @@ def apply(src, here, edit):
     shutil.move(src / 'submodules/ShelfgramFlicks' / item, src / UI / 'Components/PeerInfo/PeerInfoScreen/Sources/ListItems' / item)
     flicks(edit)
     lock(edit)
+    no_calls_tab(edit)
 
 def flicks(edit):
     settings_row = """        items[.myProfile]!.append(PeerInfoScreenDisclosureItem(id: 0, text: presentationData.strings.Settings_MyProfile, icon: PresentationResourcesSettings.myProfile, action: {
@@ -255,6 +256,23 @@ def flicks(edit):
         }
         
 ''' + footer))
+
+def no_calls_tab(edit):
+    """The bar has no Calls; recent calls stay a row in the settings, without the switch that brought the tab back."""
+    edit(UI + 'Sources/TelegramRootController.swift',
+        ('        if showCallsTab {\n            controllers.append(callListController)\n        }\n', ''),
+        ('        if showCallsTab {\n            controllers.append(self.callListController!)\n        }\n', ''))
+    edit('submodules/CallListUI/Sources/CallListNodeEntries.swift', ("""        
+        if showSettings {
+            result.append(.displayTabInfo(state.presentationData.theme, state.presentationData.strings.CallSettings_TabIconDescription))
+            result.append(.displayTab(state.presentationData.theme, state.presentationData.strings.CallSettings_TabIcon, showCallsTab))
+        }
+""", ''))
+    row = """            alternate: synonyms(strings.SettingsSearch_Synonyms_Calls_CallTab),
+            icon: icon,
+            breadcrumbs: [strings.CallSettings_RecentCalls],
+"""
+    edit('submodules/SettingsUI/Sources/Search/SettingsSearchableItems.swift', (row, row + '            isVisible: false,\n'))
 
 def lock(edit):
     dep = '        "//submodules/ShelfgramFolderLock",\n'
