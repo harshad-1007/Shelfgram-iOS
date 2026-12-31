@@ -11,6 +11,8 @@ def apply(src, here, edit):
         lines = path.read_text(encoding='utf-8').splitlines()
         entries = {line for line in lines if line and not line.startswith('#')} | {'submodules/ShelfgramFolderLock/Sources/FolderLock.swift'}
         path.write_text('\n'.join([line for line in lines if line.startswith('#')] + sorted(entries)) + '\n', encoding='utf-8', newline='\n')
+    group = '        "//submodules/ShareItems",\n'
+    edit('submodules/Postbox/BUILD', (group, group + '        "//submodules/ShelfgramFolderLock",\n'))
     for folder, module in (('flicks', 'ShelfgramFlicks'), ('lock', 'ShelfgramFolderLock')):
         shutil.copytree(here / folder, src / 'submodules' / module, dirs_exist_ok=True)
     # this one is a part of Telegram's profile page
