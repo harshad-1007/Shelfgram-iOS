@@ -779,9 +779,9 @@ public final class FlicksController {
             })
         }
         if let author = self.known[userId], isMe || self.ready.contains(userId) {
-            return FlicksProfileNumbers(flicks: author.flicks, followers: author.followers, following: author.followings, products: author.products, trust: author.verified ? "Verified seller" : "Reviews", rating: author.products > 0 || author.reviews > 0 ? author.ratingText : nil)
+            return FlicksProfileNumbers(flicks: author.flicks, followers: author.followers, following: author.followings, products: author.products)
         }
-        return isMe ? FlicksProfileNumbers(flicks: nil, followers: nil, following: nil, products: nil, trust: "Reviews", rating: nil) : nil
+        return isMe ? FlicksProfileNumbers(flicks: nil, followers: nil, following: nil, products: nil) : nil
     }
 
     /// What somebody else's profile shows of their shop.

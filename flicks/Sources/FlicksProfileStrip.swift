@@ -8,9 +8,6 @@ public struct FlicksProfileNumbers: Equatable {
     public let followers: Int?
     public let following: Int?
     public let products: Int?
-    /// The row about a seller: what it says, and the rating; nil for those who sell nothing.
-    public let trust: String
-    public let rating: String?
 }
 
 /// Flicks, followers and following side by side, for the profile page of Telegram.

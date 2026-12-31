@@ -88,24 +88,14 @@ public func flicksProfileScreen(context: AccountContext, userId: Int64, name: St
     return FlicksGridScreen(context: context, kind: .author(id: userId, name: name))
 }
 
-/// The saved Flicks on a page of their own.
-public func flicksSavedScreen(context: AccountContext) -> ViewController {
-    return FlicksGridScreen(context: context, kind: .saved)
-}
-
 /// The people who follow somebody, or whom they follow.
 public func flicksPeopleScreen(context: AccountContext, userId: Int64, followers: Bool) -> ViewController {
     return FlicksPeopleScreen(context: context, userId: userId, followers: followers)
 }
 
-/// What people say about a seller.
-public func flicksReviewsScreen(context: AccountContext, userId: Int64) -> ViewController {
-    return ShopReviewsScreen(context: context, userId: userId)
-}
-
-/// A creator's own numbers.
-public func flicksStatsScreen(context: AccountContext) -> ViewController {
-    return FlicksStatsScreen(context: context)
+/// The numbers, the plan and the reviews of those who make Flicks or sell.
+public func flicksToolsScreen(context: AccountContext) -> ViewController {
+    return FlicksToolsScreen(context: context)
 }
 
 /// Shelfgram Premium, or the plan for sellers.

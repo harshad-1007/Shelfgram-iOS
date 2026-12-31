@@ -21,6 +21,8 @@ public final class FlicksProductsView: UIView {
     private let flicksController: FlicksController
     private weak var controller: ViewController?
     private let title = flicksLabel(20.0, .semibold)
+    private let rating = flicksLabel(15.0)
+    private let ratingButton = FlicksButton(frame: CGRect())
     private let all = FlicksButton.text("All products", size: 16.0, color: flicksOrange)
     private var cards: [ShopProfileCard] = []
 
@@ -32,6 +34,14 @@ public final class FlicksProductsView: UIView {
         self.title.text = "Products"
         self.title.accessibilityTraits = .header
         self.addSubview(self.title)
+        self.rating.textAlignment = .right
+        self.ratingButton.addSubview(self.rating)
+        self.ratingButton.action = { [weak self] in
+            if let self {
+                self.controller?.push(ShopReviewsScreen(context: self.context, userId: self.userId))
+            }
+        }
+        self.addSubview(self.ratingButton)
         self.all.action = { [weak self] in
             self?.openAll?()
         }
@@ -43,14 +53,24 @@ public final class FlicksProductsView: UIView {
     }
 
     /// Returns the height it needs.
-    public func update(width: CGFloat, text: UIColor, controller: ViewController?) -> CGFloat {
+    public func update(width: CGFloat, text: UIColor, gray: UIColor, controller: ViewController?) -> CGFloat {
         self.controller = controller
         let products = self.flicksController.shownProducts(self.userId)
         let count = min(products.count, FlicksProductsView.limit)
         let edge = FlicksProductsView.edge
         let gap = FlicksProductsView.gap
         self.title.textColor = text
-        self.title.frame = CGRect(x: 16.0, y: 12.0, width: max(0.0, width - 32.0), height: 26.0)
+        self.title.frame = CGRect(x: 16.0, y: 12.0, width: 120.0, height: 26.0)
+        let ratingWidth = max(0.0, width - 152.0)
+        self.rating.textColor = gray
+        if let author = products.first?.user {
+            flicksSetName(self.rating, author, name: author.reviews == 0 ? "No reviews yet" : "★ \(author.rating)")
+            self.rating.textAlignment = .right // the badge's text brings its own
+        }
+        self.ratingButton.accessibilityLabel = "Reviews, " + (self.rating.accessibilityLabel ?? self.rating.text ?? "")
+        self.ratingButton.bounds = CGRect(x: 0.0, y: 0.0, width: ratingWidth, height: 44.0)
+        self.ratingButton.center = CGPoint(x: 136.0 + ratingWidth / 2.0, y: 25.0)
+        self.rating.frame = CGRect(x: 0.0, y: 9.0, width: ratingWidth, height: 26.0)
         while self.cards.count > count {
             self.cards.removeLast().removeFromSuperview()
         }

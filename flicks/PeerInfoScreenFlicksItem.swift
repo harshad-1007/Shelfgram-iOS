@@ -112,7 +112,7 @@ private final class PeerInfoScreenProductsItemNode: PeerInfoScreenItemNode {
         }
         
         let contentWidth = max(0.0, width - safeInsets.left - safeInsets.right)
-        let height = products.update(width: contentWidth, text: presentationData.theme.list.itemPrimaryTextColor, controller: item.interaction.getController())
+        let height = products.update(width: contentWidth, text: presentationData.theme.list.itemPrimaryTextColor, gray: presentationData.theme.list.itemSecondaryTextColor, controller: item.interaction.getController())
         products.frame = CGRect(origin: CGPoint(x: safeInsets.left, y: 0.0), size: CGSize(width: contentWidth, height: height))
         return height
     }
