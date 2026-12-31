@@ -28,7 +28,9 @@ private final class FlicksGridCell: UICollectionViewCell {
 
     func bind(_ flick: Flick) {
         self.cover.set(FlicksController.url(flick.cover))
-        self.count.text = flicksNumber(flick.views)
+        let ready = flick.status == "ready"
+        self.icon.isHidden = !ready
+        self.count.text = ready ? flicksNumber(flick.views) : "Processing…"
         self.isAccessibilityElement = true
         self.accessibilityLabel = flick.caption.isEmpty ? "Flick" : flick.caption
         self.accessibilityTraits = .button
@@ -133,7 +135,6 @@ final class FlicksGridView: UIView, UICollectionViewDataSource, UICollectionView
                     self.empty.text = self.flicks.isEmpty ? "No Flicks here yet" : ""
                 }
             } else {
-                self.more = false
                 self.empty.text = self.flicks.isEmpty ? FlicksController.errorText(error) : ""
             }
             self.setNeedsLayout()
@@ -181,7 +182,11 @@ final class FlicksGridView: UIView, UICollectionViewDataSource, UICollectionView
     }
 
     func collectionView(_ collectionView: UICollectionView, didSelectItemAt indexPath: IndexPath) {
-        self.open?(self.flicks, indexPath.item)
+        let flick = self.flicks[indexPath.item]
+        let ready = self.flicks.filter { $0.status == "ready" }
+        if let index = ready.firstIndex(where: { $0 === flick }) {
+            self.open?(ready, index)
+        }
     }
 
     func collectionView(_ collectionView: UICollectionView, willDisplay cell: UICollectionViewCell, forItemAt indexPath: IndexPath) {

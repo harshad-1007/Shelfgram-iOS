@@ -7,10 +7,17 @@ ACCOUNT = '        "//submodules/AccountContext",\n'
 def apply(src, here, edit):
     for folder, module in (('flicks', 'ShelfgramFlicks'), ('lock', 'ShelfgramFolderLock')):
         shutil.copytree(here / folder, src / 'submodules' / module, dirs_exist_ok=True)
+    # this one is a part of Telegram's profile page
+    item = 'PeerInfoScreenFlicksItem.swift'
+    shutil.move(src / 'submodules/ShelfgramFlicks' / item, src / UI / 'Components/PeerInfo/PeerInfoScreen/Sources/ListItems' / item)
     flicks(edit)
     lock(edit)
 
 def flicks(edit):
+    settings_row = """        items[.myProfile]!.append(PeerInfoScreenDisclosureItem(id: 0, text: presentationData.strings.Settings_MyProfile, icon: PresentationResourcesSettings.myProfile, action: {
+            interaction.openSettings(.profile)
+        }))
+"""
     dep = '        "//submodules/ShelfgramFlicks",\n'
     calls = '        "//submodules/CallListUI:CallListUI",\n'
     edit(UI + 'BUILD', (calls, calls + dep + '        "//submodules/ShelfgramFolderLock",\n'))
@@ -89,17 +96,53 @@ def flicks(edit):
     edit(profile + 'BUILD', (ACCOUNT, ACCOUNT + dep))
     edit(profile + 'Sources/PeerInfoProfileItems.swift',
         ('import PeerInfoData\n\nprivate let enabledPublicBioEntities', 'import PeerInfoData\nimport ShelfgramFlicks\n\nprivate let enabledPublicBioEntities'),
-        ('''        if let mainUsername = user.addressName {
-            var additionalUsernames: String?
-''', '''        if user.botInfo == nil, let flicksText = FlicksController.get(context).profileText(userId: user.id.id._internalGetInt64Value(), updated: {
+        ('''    case unofficial
+    case community
+    case calls
+''', '''    case unofficial
+    case community
+    case flicks
+    case calls
+'''),
+        ('''        if let phone = user.phone {
+            let formattedPhone = formatPhoneNumber(context: context, number: phone)
+''', '''        let flicksUserId = user.id.id._internalGetInt64Value()
+        if user.botInfo == nil, let flicksNumbers = FlicksController.get(context).profile(userId: flicksUserId, updated: {
             interaction.requestLayout(false)
         }) {
-            items[currentPeerInfoSection]!.append(PeerInfoScreenDisclosureItem(id: 11000, label: .text(flicksText), text: "Flicks", action: {
-                interaction.getController()?.push(flicksProfileScreen(context: context, userId: user.id.id._internalGetInt64Value(), name: EnginePeer(user).compactDisplayTitle))
+            let flicksName = EnginePeer.user(user).compactDisplayTitle
+            items[.flicks]!.append(PeerInfoScreenFlicksItem(id: 11000, userId: flicksUserId, open: { index in
+                let controller: ViewController
+                if index == 0 {
+                    controller = flicksProfileScreen(context: context, userId: flicksUserId, name: flicksName)
+                } else {
+                    controller = flicksPeopleScreen(context: context, userId: flicksUserId, followers: index == 1)
+                }
+                interaction.getController()?.push(controller)
             }))
+            let productCount = flicksNumbers.products ?? 0
+            if productCount > 0 || user.id == context.account.peerId {
+                items[.flicks]!.append(PeerInfoScreenDisclosureItem(id: 11001, label: productCount > 0 ? .text("\\(productCount)") : .none, text: "Shop", icon: FlicksRowIcon.shop.image(), action: {
+                    interaction.getController()?.push(flicksShopScreen(context: context, userId: flicksUserId, name: flicksName))
+                }))
+            }
         }
-        if let mainUsername = user.addressName {
-            var additionalUsernames: String?
+        
+        if let phone = user.phone {
+            let formattedPhone = formatPhoneNumber(context: context, number: phone)
+'''))
+    edit(profile + 'Sources/PeerInfoSettingsItems.swift',
+        ('import PeerInfoData\n', 'import PeerInfoData\nimport ShelfgramFlicks\n'),
+        (settings_row, settings_row + '''        let flicksUserId = context.account.peerId.id._internalGetInt64Value()
+        items[.myProfile]!.append(PeerInfoScreenDisclosureItem(id: 11000, text: "My Flicks", icon: FlicksRowIcon.flicks.image(), action: {
+            interaction.getController()?.push(flicksProfileScreen(context: context, userId: flicksUserId, name: nil))
+        }))
+        items[.myProfile]!.append(PeerInfoScreenDisclosureItem(id: 11001, text: "Saved Flicks", icon: FlicksRowIcon.saved.image(), action: {
+            interaction.getController()?.push(flicksSavedScreen(context: context))
+        }))
+        items[.myProfile]!.append(PeerInfoScreenDisclosureItem(id: 11002, text: "My Shop", icon: FlicksRowIcon.shop.image(), action: {
+            interaction.getController()?.push(flicksShopScreen(context: context, userId: flicksUserId, name: nil))
+        }))
 '''))
 
     # Saved Messages: a switch between messages and saved Flicks
@@ -120,7 +163,7 @@ def flicks(edit):
                 break
             }
         }
-        if isMainChat, !hideTopPanels, self.chatPresentationInterfaceState.search == nil, case let .peer(peerId) = self.chatLocation, peerId == self.context.account.peerId, FlicksController.get(self.context).isUsed {
+        if isMainChat, !hideTopPanels, self.chatPresentationInterfaceState.search == nil, case let .peer(peerId) = self.chatLocation, peerId == self.context.account.peerId {
             showsSavedFlicks = self.savedFlicksSelected
             headerPanels.append(HeaderPanelContainerComponent.Panel(
                 key: "savedFlicks",
@@ -344,6 +387,21 @@ public func chatListViewForLocation(chatListLocation: ChatListControllerLocation
     edit(v2 + 'BUILD', (context, context + dep))
     edit(v2 + 'Sources/ChatListV2ScreenFolders.swift',
         ('import AccountContext\n', 'import AccountContext\n' + use),
+        # a locked folder shows it, and asks before it opens
+        ('title = HorizontalTabsComponent.Tab.Title(text: text.text, entities', 'title = HorizontalTabsComponent.Tab.Title(text: text.text + (FolderLock.get(self.context.account).isLocked(folderId: idValue) ? " \U0001F512" : ""), entities'),
+        ('''                        } else {
+                            self.selectTab(id: entry.id)
+                        }
+''', '''                        } else if let filterId = folderId.filterId, FolderLock.get(self.context.account).isClosed, FolderLock.get(self.context.account).isLocked(folderId: filterId) {
+                            FolderLock.get(self.context.account).unlock({ [weak self] success in
+                                if success {
+                                    self?.selectTab(id: entry.id)
+                                }
+                            })
+                        } else {
+                            self.selectTab(id: entry.id)
+                        }
+'''),
         ('''    func folderBecameCurrent(_ id: ChatListV2FolderId) {
 ''', '''    func folderBecameCurrent(_ id: ChatListV2FolderId) {
         FolderLock.get(self.context.account).folderSelected(id.filterId)
@@ -389,12 +447,39 @@ public func chatListViewForLocation(chatListLocation: ChatListControllerLocation
             }
 '''))
 
+    # and so does the profile of a person in a closed folder
+    profile = '''    public func pushPeerInfoController(context: AccountContext, updatedPresentationData: (initial: PresentationData, signal: Signal<PresentationData, NoError>)?, peer: EnginePeer, mode: PeerInfoControllerMode, avatarInitiallyExpanded: Bool, fromChat: Bool, requestsContext: PeerInvitationImportersContext?, source: ViewController?, push: @escaping (ViewController) -> Void) {
+'''
+    edit(UI + 'Sources/SharedAccountContext.swift',
+        ('import ShelfgramFlicks\n', 'import ShelfgramFlicks\nimport ShelfgramFolderLock\n'),
+        (profile, profile + '''        let folderLock = FolderLock.get(context.account)
+        if folderLock.isHidden(peer) {
+            folderLock.unlock({ [weak self] success in
+                if success {
+                    self?.pushPeerInfoController(context: context, updatedPresentationData: updatedPresentationData, peer: peer, mode: mode, avatarInitiallyExpanded: avatarInitiallyExpanded, fromChat: fromChat, requestsContext: requestsContext, source: source, push: push)
+                }
+            })
+            return
+        }
+'''))
     # opening a hidden chat, from wherever, asks first
     edit(UI + 'Sources/NavigateToChatController.swift',
         ('import AccountContext\n', 'import AccountContext\n' + use),
         ('''public func navigateToChatControllerImpl(_ params: NavigateToChatControllerParams) {
 ''', '''public func navigateToChatControllerImpl(_ params: NavigateToChatControllerParams) {
     let folderLock = FolderLock.get(params.context.account)
+    if !folderLock.isReady {
+        // right after the start: which chats are in a locked folder is known in a moment
+        let _ = (folderLock.changes
+        |> filter { _ in
+            return folderLock.isReady
+        }
+        |> take(1)
+        |> deliverOnMainQueue).startStandalone(next: { _ in
+            navigateToChatControllerImpl(params)
+        })
+        return
+    }
     if !folderLock.isClosed {
         openChatWithoutLock(params)
         return

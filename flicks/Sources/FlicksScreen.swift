@@ -68,6 +68,7 @@ public final class FlicksScreen: ViewController, UICollectionViewDataSource, UIC
     private var shownUpload: FlicksUpload?
     private let audioDisposable = MetaDisposable()
     private var observers: [NSObjectProtocol] = []
+    private weak var orientationOwner: ViewController?
 
     public convenience init(context: AccountContext) {
         self.init(context: context, flicks: nil, position: 0)
@@ -149,7 +150,7 @@ public final class FlicksScreen: ViewController, UICollectionViewDataSource, UIC
         self.list.register(FlicksCell.self, forCellWithReuseIdentifier: "flick")
         self.root.addSubview(self.list)
         if self.isTab {
-            self.refresh.tintColor = .white
+            self.refresh.tintColor = flicksOrange
             self.refresh.addTarget(self, action: #selector(self.refreshPulled), for: .valueChanged)
             self.list.refreshControl = self.refresh
         } else {
@@ -209,6 +210,14 @@ public final class FlicksScreen: ViewController, UICollectionViewDataSource, UIC
         self.observers.append(center.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main, using: { [weak self] _ in
             self?.active = true
             self?.updatePlayers()
+            // back from the question about the network, or from Settings; the first request may fail only a moment later
+            self?.retryIfFailed()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2.0, execute: {
+                self?.retryIfFailed()
+            })
+        }))
+        self.observers.append(center.addObserver(forName: FlicksController.flicksChanged, object: self.flicksController, queue: .main, using: { [weak self] notification in
+            self?.changedElsewhere(notification.userInfo ?? [:])
         }))
         self.observers.append(center.addObserver(forName: FlicksController.uploadsChanged, object: self.flicksController, queue: .main, using: { [weak self] _ in
             self?.updateUpload()
@@ -218,9 +227,6 @@ public final class FlicksScreen: ViewController, UICollectionViewDataSource, UIC
         self.updateMessage()
         self.updateUpload()
         self.displayNodeDidLoad()
-        if !self.feed.loaded {
-            self.load(fromStart: true)
-        }
     }
 
     override public func containerLayoutUpdated(_ layout: ContainerViewLayout, transition: ContainedViewLayoutTransition) {
@@ -296,12 +302,64 @@ public final class FlicksScreen: ViewController, UICollectionViewDataSource, UIC
     override public func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         self.appeared = true
+        self.shownOrSelected()
+    }
+
+    /// While the person swipes between tabs the neighbour is on the screen too, but not selected.
+    private var isSelected: Bool {
+        return !self.isTab || (self.parent as? TabBarController)?.currentController === self
+    }
+
+    private func shownOrSelected() {
+        if self.isNodeLoaded && self.appeared && self.isSelected {
+            self.setPortrait(true)
+            if !self.feed.loaded {
+                self.load(fromStart: true)
+            } else {
+                self.retryIfFailed()
+            }
+        }
         self.updatePlayers()
+    }
+
+    private func retryIfFailed() {
+        guard self.isTab, self.isNodeLoaded, self.appeared, self.isSelected, self.active, self.feed.error != nil, self.feed.flicks.isEmpty else {
+            return
+        }
+        self.load(fromStart: true)
+    }
+
+    /// The videos are upright; sideways there is no room for the buttons on a phone.
+    private func setPortrait(_ on: Bool) {
+        if on {
+            self.orientationOwner = self.isTab ? (self.parent as? ViewController) : self
+        }
+        self.orientationOwner?.supportedOrientations = ViewControllerSupportedOrientations(regularSize: .all, compactSize: on ? .portrait : .allButUpsideDown)
+    }
+
+    /// Somebody was followed, or a Flick removed, on another page.
+    private func changedElsewhere(_ info: [AnyHashable: Any]) {
+        if (info["sender"] as? FlicksScreen) === self {
+            return
+        }
+        if let userId = info["user"] as? Int64, let on = info["following"] as? Bool {
+            self.setFollowing(userId, on)
+            self.feeds[1].loaded = false
+            if self.isTab && self.feedIndex == 1 && self.feed.flicks.isEmpty {
+                self.shownOrSelected()
+            }
+        }
+        let flickId = info["removedFlick"] as? String
+        let userId = info["removedUser"] as? Int64
+        if self.feeds.contains(where: { $0.flicks.contains(where: { $0.id == flickId || $0.user.id == userId }) }) {
+            self.remove(flickId: flickId, userId: userId)
+        }
     }
 
     override public func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
         self.appeared = false
+        self.setPortrait(false)
         self.userPaused = false
         self.releasePlayers()
     }
@@ -309,7 +367,11 @@ public final class FlicksScreen: ViewController, UICollectionViewDataSource, UIC
     override public func inFocusUpdated(isInFocus: Bool) {
         super.inFocusUpdated(isInFocus: isInFocus)
         self.focused = isInFocus
-        self.updatePlayers()
+        if isInFocus {
+            self.shownOrSelected()
+        } else {
+            self.updatePlayers()
+        }
     }
 
     // MARK: the list
@@ -398,7 +460,7 @@ public final class FlicksScreen: ViewController, UICollectionViewDataSource, UIC
         self.feedIndex = index
         self.updateTabs()
         self.showFeed()
-        if !self.feed.loaded {
+        if !self.feed.loaded || self.feed.error != nil {
             self.load(fromStart: true)
         }
     }
@@ -456,7 +518,9 @@ public final class FlicksScreen: ViewController, UICollectionViewDataSource, UIC
                 if feed === self.feed {
                     self.stopWatching()
                 }
-                feed.flicks = flicks
+                // nothing more behind the new ones: what was there before follows them
+                let ids = Set(flicks.map { $0.id })
+                feed.flicks = more ? flicks : flicks + feed.flicks.filter { !ids.contains($0.id) }
                 feed.position = 0
                 if feed === self.feed {
                     self.showFeed()
@@ -522,6 +586,13 @@ public final class FlicksScreen: ViewController, UICollectionViewDataSource, UIC
         alert.addAction(UIAlertAction(title: "Cancel", style: .cancel, handler: nil))
         alert.addAction(UIAlertAction(title: "Save", style: .default, handler: { [weak self, weak alert] _ in
             FlicksController.setServer(alert?.textFields?.first?.text ?? "")
+            for feed in self?.feeds ?? [] {
+                feed.flicks = []
+                feed.position = 0
+                feed.loaded = false
+                feed.error = nil
+            }
+            self?.showFeed()
             self?.load(fromStart: true)
         }))
         self.show(alert)
@@ -534,7 +605,7 @@ public final class FlicksScreen: ViewController, UICollectionViewDataSource, UIC
     }
 
     private func updatePlayers() {
-        guard self.isNodeLoaded, self.appeared, !self.covered else {
+        guard self.isNodeLoaded, self.appeared, self.isSelected, !self.covered else {
             return
         }
         let feed = self.feed
@@ -708,7 +779,10 @@ public final class FlicksScreen: ViewController, UICollectionViewDataSource, UIC
                 flick.saved = !on
                 self.toast(FlicksController.errorText(error ?? ""))
                 self.updateCells()
-            } else if on {
+                return
+            }
+            self.flicksController.tell(["saved": on, "sender": self])
+            if on {
                 self.toast("Saved. Find it in Saved Messages.")
             }
         })
@@ -729,13 +803,13 @@ public final class FlicksScreen: ViewController, UICollectionViewDataSource, UIC
         }
         let on = !user.following
         self.setFollowing(user.id, on)
-        self.flicksController.request(on ? "POST" : "DELETE", "/v1/users/\(user.id)/follow", completion: { [weak self] json, error in
+        self.flicksController.setFollowing(user.id, on, completion: { [weak self] error in
             guard let self else {
                 return
             }
-            if json == nil {
+            if let error {
                 self.setFollowing(user.id, !on)
-                self.toast(FlicksController.errorText(error ?? ""))
+                self.toast(FlicksController.errorText(error))
             } else if self.feedIndex != 1 {
                 self.feeds[1].loaded = false // the other list is asked for anew
             }
@@ -826,6 +900,11 @@ public final class FlicksScreen: ViewController, UICollectionViewDataSource, UIC
             if let text {
                 self.toast(text)
             }
+            var info: [AnyHashable: Any] = ["sender": self]
+            info["removedFlick"] = removeFlick
+            info["removedUser"] = removeUser
+            self.flicksController.tell(info)
+            self.flicksController.refreshMe()
             self.remove(flickId: removeFlick, userId: removeUser)
         })
     }
@@ -932,9 +1011,17 @@ public final class FlicksScreen: ViewController, UICollectionViewDataSource, UIC
         case .failed:
             self.uploadText.text = FlicksController.errorText(upload.error)
             self.uploadAction.isHidden = false
-            self.uploadAction.setTitle("Try Again", for: .normal)
+            self.uploadAction.setTitle("Options", for: .normal)
             self.uploadAction.action = { [weak self] in
-                self?.flicksController.retry(upload)
+                let alert = UIAlertController(title: "Not posted", message: FlicksController.errorText(upload.error), preferredStyle: .alert)
+                alert.addAction(UIAlertAction(title: "Try Again", style: .default, handler: { _ in
+                    self?.flicksController.retry(upload)
+                }))
+                alert.addAction(UIAlertAction(title: "Delete", style: .destructive, handler: { _ in
+                    self?.flicksController.dismiss(upload)
+                }))
+                alert.addAction(UIAlertAction(title: "Cancel", style: .cancel, handler: nil))
+                self?.show(alert)
             }
         }
         self.root.setNeedsLayout()

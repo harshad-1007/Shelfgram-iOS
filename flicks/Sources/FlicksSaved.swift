@@ -72,6 +72,7 @@ public final class FlicksSavedSwitchComponent: Component {
 public final class FlicksSavedView: UIView {
     private let grid: FlicksGridView
     private var topInset: CGFloat = 0.0
+    private var observer: NSObjectProtocol?
 
     public init(context: AccountContext, push: @escaping (ViewController) -> Void) {
         self.grid = FlicksGridView(context: context, source: .saved)
@@ -82,6 +83,17 @@ public final class FlicksSavedView: UIView {
         }
         self.addSubview(self.grid)
         self.grid.load(fromStart: true)
+        self.observer = NotificationCenter.default.addObserver(forName: FlicksController.flicksChanged, object: FlicksController.get(context), queue: .main, using: { [weak self] notification in
+            if notification.userInfo?["following"] == nil {
+                self?.grid.load(fromStart: true)
+            }
+        })
+    }
+
+    deinit {
+        if let observer = self.observer {
+            NotificationCenter.default.removeObserver(observer)
+        }
     }
 
     required public init?(coder: NSCoder) {

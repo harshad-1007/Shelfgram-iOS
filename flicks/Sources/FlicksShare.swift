@@ -252,14 +252,16 @@ private func flicksOpen(context: AccountContext, id: String, navigationControlle
         return
     }
     let over = FlicksBox<Bool>(false)
-    DispatchQueue.main.asyncAfter(deadline: .now() + 2.5, execute: {
+    let shown = navigationController.viewControllers.last
+    DispatchQueue.main.asyncAfter(deadline: .now() + 2.5, execute: { [weak navigationController, weak shown] in
         if !over.value {
             over.value = true
             flicksFailedAt = CACurrentMediaTime()
-            fallback()
+            if let navigationController, navigationController.viewControllers.last === shown {
+                fallback()
+            }
         }
     })
-    let shown = navigationController.viewControllers.last
     FlicksController.get(context).loadFlick(id, completion: { [weak navigationController, weak shown] flick, error in
         if flick != nil {
             flicksFailedAt = nil

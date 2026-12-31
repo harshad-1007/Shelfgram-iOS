@@ -5,7 +5,7 @@ An unofficial app built on [Telegram for iOS](https://github.com/TelegramMesseng
 The build takes Telegram's source at the commit in `upstream.txt` and applies the changes in `scripts/prepare.py`;
 the black, white and orange look is in `scripts/look.py` and `look/`. `scripts/features.py` adds Shelfgram's own features:
 
-- `flicks/`: Flicks, short videos on your own server, with likes, comments, follows, saved Flicks and sharing into chats.
+- `flicks/`: Flicks, short videos on your own server, with likes, comments, follows, saved Flicks, sharing into chats, and a shop in every profile.
 - `lock/`: chat folders locked with Face ID, Touch ID or the passcode.
 
 Run it from **Actions > Build Shelfgram for iPhone**. It needs one repository secret, `TELEGRAM_API_ID`.

@@ -1,0 +1,308 @@
+import Foundation
+import UIKit
+import Display
+import AccountContext
+
+/// A product in full: the card grows out of its place in the shop.
+final class ShopProductController: UIViewController, UIScrollViewDelegate {
+    var liked: (() -> Void)?
+    var message: (() -> Void)?
+    var edit: (() -> Void)?
+    var removed: ((String) -> Void)?
+
+    private let context: AccountContext
+    private let product: ShopProduct
+    private let source: CGRect?
+    private let flicksController: FlicksController
+
+    private let shade = UIView()
+    private let card = UIView()
+    private let scroll = UIScrollView()
+    private let photo = FlicksImageView()
+    private let heart = ShopHeartButton(frame: CGRect())
+    private let close = FlicksButton.icon(.close, size: 22.0, label: "Close")
+    private let name = flicksLabel(26.0, .semibold)
+    private let price = flicksLabel(34.0, .semibold)
+    private let likes = flicksLabel(14.0, color: ShopStyle.gray)
+    private let avatar: FlicksAvatarView
+    private let seller = flicksLabel(15.0, .medium)
+    private let details = UITextView()
+    private let main: FlicksButton
+    private let other: FlicksButton
+    private var appeared = false
+    private var closing = false
+
+    init(context: AccountContext, product: ShopProduct, source: CGRect?) {
+        self.context = context
+        self.product = product
+        self.source = source
+        self.flicksController = FlicksController.get(context)
+        self.avatar = FlicksAvatarView(context: context, side: 32.0)
+        self.main = FlicksButton.text(product.user.me ? "Edit" : "Message seller", size: 16.0, color: ShopStyle.card, background: ShopStyle.button)
+        self.other = FlicksButton.text(product.user.me ? "Delete" : "Report", size: 15.0, color: .white, background: UIColor(white: 1.0, alpha: 0.12))
+        super.init(nibName: nil, bundle: nil)
+        self.modalPresentationStyle = .overFullScreen
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        self.overrideUserInterfaceStyle = .dark
+        self.view.backgroundColor = .clear
+        self.shade.backgroundColor = UIColor(white: 0.0, alpha: 0.6)
+        self.shade.alpha = 0.0
+        self.shade.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(self.shadeTapped)))
+        self.view.addSubview(self.shade)
+
+        self.card.backgroundColor = ShopStyle.card
+        self.card.layer.cornerRadius = 34.0
+        self.card.layer.cornerCurve = .continuous
+        self.card.clipsToBounds = true
+        self.card.alpha = 0.0
+        self.card.accessibilityViewIsModal = true
+        self.view.addSubview(self.card)
+
+        self.scroll.contentInsetAdjustmentBehavior = .never
+        self.scroll.alwaysBounceVertical = true
+        self.scroll.showsVerticalScrollIndicator = false
+        self.scroll.delegate = self
+        self.card.addSubview(self.scroll)
+
+        self.photo.backgroundColor = ShopStyle.photo
+        self.photo.contentMode = .scaleAspectFill
+        self.photo.clipsToBounds = true
+        self.photo.layer.cornerRadius = 26.0
+        self.photo.layer.cornerCurve = .continuous
+        self.photo.set(FlicksController.url(self.product.photo))
+        self.name.numberOfLines = 0
+        self.name.text = self.product.name
+        self.price.numberOfLines = 0
+        self.price.text = self.product.price
+        self.seller.text = self.product.user.name
+        self.avatar.set(self.product.user)
+        self.details.backgroundColor = .clear
+        self.details.textColor = UIColor(white: 1.0, alpha: 0.88)
+        self.details.tintColor = flicksOrange
+        self.details.font = UIFont.systemFont(ofSize: 16.0)
+        self.details.isEditable = false
+        self.details.isScrollEnabled = false
+        self.details.textContainerInset = .zero
+        self.details.textContainer.lineFragmentPadding = 0.0
+        self.details.text = self.product.details
+        for view in [self.photo, self.name, self.price, self.likes, self.avatar, self.seller, self.details] as [UIView] {
+            self.scroll.addSubview(view)
+        }
+
+        self.heart.action = { [weak self] in
+            guard let self else {
+                return
+            }
+            self.liked?()
+            self.updateLikes()
+        }
+        self.scroll.addSubview(self.heart)
+        self.close.backgroundColor = ShopStyle.card
+        self.close.layer.cornerRadius = 20.0
+        self.close.action = { [weak self] in
+            self?.closeCard(nil)
+        }
+        self.card.addSubview(self.close)
+
+        self.main.layer.cornerRadius = 25.0
+        self.main.action = { [weak self] in
+            guard let self else {
+                return
+            }
+            self.closeCard(self.product.user.me ? self.edit : self.message)
+        }
+        self.card.addSubview(self.main)
+        self.other.layer.cornerRadius = 25.0
+        self.other.action = { [weak self] in
+            self?.otherPressed()
+        }
+        self.card.addSubview(self.other)
+        self.updateLikes()
+    }
+
+    private func updateLikes() {
+        self.heart.set(liked: self.product.liked, side: 40.0)
+        self.likes.text = self.product.likes == 0 ? "" : flicksNumber(self.product.likes) + (self.product.likes == 1 ? " like" : " likes")
+        if self.isViewLoaded {
+            self.view.setNeedsLayout()
+        }
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        let size = self.view.bounds.size
+        let safe = self.view.safeAreaInsets
+        self.shade.frame = self.view.bounds
+        let width = min(460.0, size.width - safe.left - safe.right - 24.0)
+        let available = size.height - safe.top - safe.bottom - 24.0
+        if width <= 0.0 || available <= 0.0 {
+            return
+        }
+
+        let edge: CGFloat = 8.0
+        let left: CGFloat = 20.0
+        let textWidth = width - left * 2.0
+        let photoHeight = min(width - edge * 2.0, floor(available * 0.5))
+        self.photo.frame = CGRect(x: edge, y: edge, width: width - edge * 2.0, height: photoHeight)
+        self.heart.bounds = CGRect(x: 0.0, y: 0.0, width: 48.0, height: 48.0)
+        self.heart.center = CGPoint(x: self.photo.frame.maxX - 28.0, y: self.photo.frame.maxY - 28.0)
+        self.close.bounds = CGRect(x: 0.0, y: 0.0, width: 40.0, height: 40.0)
+        self.close.center = CGPoint(x: width - edge - 28.0, y: edge + 28.0)
+
+        var y = self.photo.frame.maxY + 16.0
+        let nameHeight = ceil(self.name.sizeThatFits(CGSize(width: textWidth, height: 10000.0)).height)
+        self.name.frame = CGRect(x: left, y: y, width: textWidth, height: nameHeight)
+        y += nameHeight + 6.0
+        let priceHeight = ceil(self.price.sizeThatFits(CGSize(width: textWidth, height: 10000.0)).height)
+        self.price.frame = CGRect(x: left, y: y, width: textWidth, height: priceHeight)
+        y += priceHeight + 12.0
+        self.avatar.frame = CGRect(x: left, y: y, width: 32.0, height: 32.0)
+        let likesWidth = ceil(self.likes.sizeThatFits(CGSize(width: 160.0, height: 32.0)).width)
+        self.likes.frame = CGRect(x: width - left - likesWidth, y: y, width: likesWidth, height: 32.0)
+        self.seller.frame = CGRect(x: left + 42.0, y: y, width: max(0.0, textWidth - 52.0 - likesWidth), height: 32.0)
+        y += 32.0 + 16.0
+        if !self.product.details.isEmpty {
+            let detailsHeight = ceil(self.details.sizeThatFits(CGSize(width: textWidth, height: 100000.0)).height)
+            self.details.frame = CGRect(x: left, y: y, width: textWidth, height: detailsHeight)
+            y += detailsHeight + 16.0
+        } else {
+            self.details.frame = CGRect()
+        }
+
+        let footer: CGFloat = 50.0 + 16.0 + 14.0
+        let height = min(available, y + footer)
+        self.card.bounds = CGRect(x: 0.0, y: 0.0, width: width, height: height)
+        self.card.center = CGPoint(x: safe.left + (size.width - safe.left - safe.right) / 2.0, y: safe.top + (size.height - safe.top - safe.bottom) / 2.0)
+        self.scroll.frame = CGRect(x: 0.0, y: 0.0, width: width, height: height - footer)
+        self.scroll.contentSize = CGSize(width: width, height: y)
+        let otherWidth: CGFloat = 96.0
+        let buttonY = height - 16.0 - 50.0
+        self.main.bounds = CGRect(x: 0.0, y: 0.0, width: textWidth + 8.0 - otherWidth - 10.0, height: 50.0)
+        self.main.center = CGPoint(x: left - 4.0 + self.main.bounds.width / 2.0, y: buttonY + 25.0)
+        self.other.bounds = CGRect(x: 0.0, y: 0.0, width: otherWidth, height: 50.0)
+        self.other.center = CGPoint(x: width - left + 4.0 - otherWidth / 2.0, y: buttonY + 25.0)
+    }
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        if self.appeared {
+            return
+        }
+        self.appeared = true
+        self.view.layoutIfNeeded()
+        self.card.transform = self.smallTransform
+        UIView.animate(withDuration: 0.15, animations: {
+            self.card.alpha = 1.0
+        })
+        UIView.animate(withDuration: 0.42, delay: 0.0, usingSpringWithDamping: 0.84, initialSpringVelocity: 0.0, options: [.allowUserInteraction], animations: {
+            self.card.transform = .identity
+            self.shade.alpha = 1.0
+        }, completion: { _ in
+            UIAccessibility.post(notification: .screenChanged, argument: self.name)
+        })
+    }
+
+    /// Puts the big card over the small one it came from.
+    private var smallTransform: CGAffineTransform {
+        guard let source = self.source, self.card.bounds.width > 0.0 else {
+            return CGAffineTransform(scaleX: 0.9, y: 0.9)
+        }
+        let place = self.view.convert(source, from: nil)
+        let scale = place.width / self.card.bounds.width
+        let top = place.minY + self.card.bounds.height * scale / 2.0
+        return CGAffineTransform(translationX: place.midX - self.card.center.x, y: top - self.card.center.y).scaledBy(x: scale, y: scale)
+    }
+
+    private func closeCard(_ next: (() -> Void)?) {
+        if self.closing {
+            return
+        }
+        self.closing = true
+        UIView.animate(withDuration: 0.26, delay: 0.0, options: [.curveEaseInOut], animations: {
+            self.card.transform = self.smallTransform
+            self.shade.alpha = 0.0
+        }, completion: { _ in
+            self.dismiss(animated: false, completion: {
+                next?()
+            })
+        })
+        UIView.animate(withDuration: 0.12, delay: 0.14, options: [], animations: {
+            self.card.alpha = 0.0
+        }, completion: nil)
+    }
+
+    @objc private func shadeTapped() {
+        self.closeCard(nil)
+    }
+
+    override func accessibilityPerformEscape() -> Bool {
+        self.closeCard(nil)
+        return true
+    }
+
+    func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
+        if scrollView.contentOffset.y < -60.0 {
+            self.closeCard(nil)
+        }
+    }
+
+    private func otherPressed() {
+        if self.product.user.me {
+            self.present(flicksConfirm(title: "Delete product?", text: "It will be gone from your shop.", button: "Delete", action: { [weak self] in
+                self?.delete()
+            }), animated: true, completion: nil)
+            return
+        }
+        let sheet = UIAlertController(title: "Report product", message: nil, preferredStyle: .actionSheet)
+        for reason in ["Spam or fraud", "Forbidden goods", "Nudity", "Something else"] {
+            sheet.addAction(UIAlertAction(title: reason, style: .default, handler: { [weak self] _ in
+                self?.report(reason)
+            }))
+        }
+        sheet.addAction(UIAlertAction(title: "Cancel", style: .cancel, handler: nil))
+        sheet.popoverPresentationController?.sourceView = self.other
+        self.present(sheet, animated: true, completion: nil)
+    }
+
+    private func delete() {
+        self.other.isEnabled = false
+        self.flicksController.deleteProduct(self.product.id, completion: { [weak self, removed = self.removed] error in
+            if let self, !self.closing {
+                self.finished(error, text: "Deleted")
+            } else if error == nil {
+                removed?("Deleted")
+            }
+        })
+    }
+
+    private func report(_ reason: String) {
+        self.other.isEnabled = false
+        self.flicksController.request("POST", "/v1/products/\(self.product.id)/report", ["reason": reason], completion: { [weak self, removed = self.removed] json, error in
+            let text = "Thank you. We will look at it."
+            if let self, !self.closing {
+                self.finished(json == nil ? error ?? "server" : nil, text: text)
+            } else if json != nil {
+                removed?(text)
+            }
+        })
+    }
+
+    private func finished(_ error: String?, text: String) {
+        self.other.isEnabled = true
+        if let error {
+            flicksToast(FlicksController.errorText(error), in: self.view, bottom: self.view.safeAreaInsets.bottom)
+            return
+        }
+        let removed = self.removed
+        self.closeCard({
+            removed?(text)
+        })
+    }
+}

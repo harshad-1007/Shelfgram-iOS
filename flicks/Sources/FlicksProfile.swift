@@ -13,6 +13,14 @@ class FlicksPageScreen: ViewController {
     let page = UIView()
     private let pageTitle: UILabel
     private let backButton: FlicksButton
+    var rightButton: FlicksButton? {
+        didSet {
+            oldValue?.removeFromSuperview()
+            if let rightButton = self.rightButton, self.isNodeLoaded {
+                self.displayNode.view.addSubview(rightButton)
+            }
+        }
+    }
     private(set) var pageInsets = UIEdgeInsets()
 
     init(context: AccountContext, title: String) {
@@ -62,6 +70,7 @@ class FlicksPageScreen: ViewController {
         let top = max(layout.statusBarHeight ?? 0.0, layout.safeInsets.top)
         self.backButton.frame = CGRect(x: 4.0 + layout.safeInsets.left, y: top, width: 48.0, height: 48.0)
         self.pageTitle.frame = CGRect(x: 60.0 + layout.safeInsets.left, y: top, width: max(0.0, layout.size.width - 120.0 - layout.safeInsets.left - layout.safeInsets.right), height: 48.0)
+        self.rightButton?.frame = CGRect(x: layout.size.width - 52.0 - layout.safeInsets.right, y: top, width: 48.0, height: 48.0)
         self.page.frame = CGRect(x: layout.safeInsets.left, y: top + 48.0, width: layout.size.width - layout.safeInsets.left - layout.safeInsets.right, height: max(0.0, layout.size.height - top - 48.0))
         self.pageInsets = UIEdgeInsets(top: 0.0, left: 0.0, bottom: layout.intrinsicInsets.bottom, right: 0.0)
         self.layoutPage()
@@ -77,6 +86,21 @@ class FlicksPageScreen: ViewController {
 /// The page the Flicks row in a Telegram profile opens.
 public func flicksProfileScreen(context: AccountContext, userId: Int64, name: String?) -> ViewController {
     return FlicksGridScreen(context: context, kind: .author(id: userId, name: name))
+}
+
+/// The saved Flicks on a page of their own.
+public func flicksSavedScreen(context: AccountContext) -> ViewController {
+    return FlicksGridScreen(context: context, kind: .saved)
+}
+
+/// The people who follow somebody, or whom they follow.
+public func flicksPeopleScreen(context: AccountContext, userId: Int64, followers: Bool) -> ViewController {
+    return FlicksPeopleScreen(context: context, userId: userId, followers: followers)
+}
+
+/// What a person offers.
+public func flicksShopScreen(context: AccountContext, userId: Int64, name: String?) -> ViewController {
+    return ShopScreen(context: context, userId: userId, name: name)
 }
 
 /// Somebody's Flicks with their numbers, or the saved Flicks.
@@ -95,6 +119,7 @@ final class FlicksGridScreen: FlicksPageScreen {
     private let username: UILabel
     private var numbers: [FlicksButton] = []
     private let button: FlicksButton
+    private let shopButton: FlicksButton
     private let segments = UISegmentedControl(items: ["Flicks", "Saved"])
     private var author: FlickAuthor?
 
@@ -106,6 +131,7 @@ final class FlicksGridScreen: FlicksPageScreen {
         self.name = flicksLabel(20.0, .semibold, color: colors.text)
         self.username = flicksLabel(14.0, color: colors.gray)
         self.button = FlicksButton.text("", size: 15.0, background: flicksOrange)
+        self.shopButton = FlicksButton.text("Shop", size: 15.0, color: colors.text, background: colors.field)
         let title: String
         switch kind {
         case let .author(id, name):
@@ -169,6 +195,15 @@ final class FlicksGridScreen: FlicksPageScreen {
             self?.buttonPressed()
         }
         self.header.addSubview(self.button)
+        self.shopButton.layer.cornerRadius = 22.0
+        self.shopButton.isHidden = true
+        self.shopButton.action = { [weak self] in
+            guard let self else {
+                return
+            }
+            self.push(ShopScreen(context: self.context, userId: userId, name: self.author?.name))
+        }
+        self.header.addSubview(self.shopButton)
         self.segments.selectedSegmentIndex = 0
         self.segments.isHidden = !self.isMe
         self.segments.overrideUserInterfaceStyle = self.colors.style
@@ -188,7 +223,9 @@ final class FlicksGridScreen: FlicksPageScreen {
             for i in 0 ..< self.numbers.count {
                 self.numbers[i].frame = CGRect(x: 24.0 + part * CGFloat(i), y: 162.0, width: part, height: 42.0)
             }
-            self.button.frame = CGRect(x: 24.0, y: 218.0, width: width - 48.0, height: 44.0)
+            let half = floor((width - 48.0 - 10.0) / 2.0)
+            self.button.frame = CGRect(x: 24.0, y: 218.0, width: self.shopButton.isHidden ? width - 48.0 : half, height: 44.0)
+            self.shopButton.frame = CGRect(x: 24.0 + half + 10.0, y: 218.0, width: half, height: 44.0)
             self.segments.frame = CGRect(x: 24.0, y: 276.0, width: width - 48.0, height: 34.0)
             self.grid.headerHeight = self.isMe ? 322.0 : 276.0
         }
@@ -241,6 +278,10 @@ final class FlicksGridScreen: FlicksPageScreen {
             title = author.following ? "Following" : "Follow"
         }
         self.button.isHidden = false
+        self.shopButton.isHidden = !author.me && author.products == 0
+        if self.page.bounds.width > 0.0 {
+            self.layoutPage()
+        }
         self.button.setTitle(title, for: .normal)
         self.button.setTitleColor(quiet ? self.colors.text : .white, for: .normal)
         self.button.backgroundColor = quiet ? self.colors.field : flicksOrange
@@ -280,10 +321,10 @@ final class FlicksGridScreen: FlicksPageScreen {
         }
         let on = !author.following
         self.setFollowing(author, on)
-        self.flicksController.request(on ? "POST" : "DELETE", "/v1/users/\(author.id)/follow", completion: { [weak self] json, error in
-            if json == nil {
+        self.flicksController.setFollowing(author.id, on, completion: { [weak self] error in
+            if let error {
                 self?.setFollowing(author, !on)
-                self?.toast(FlicksController.errorText(error ?? ""))
+                self?.toast(FlicksController.errorText(error))
             }
         })
     }
@@ -330,6 +371,8 @@ final class FlicksPeopleScreen: FlicksPageScreen, UITableViewDataSource, UITable
         self.empty.textAlignment = .center
         self.empty.numberOfLines = 0
         self.empty.text = "Loading…"
+        self.empty.isUserInteractionEnabled = true
+        self.empty.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(self.retryPressed)))
         self.page.addSubview(self.empty)
         self.load()
     }
@@ -338,6 +381,13 @@ final class FlicksPeopleScreen: FlicksPageScreen, UITableViewDataSource, UITable
         self.table.frame = self.page.bounds
         self.table.contentInset = self.pageInsets
         self.empty.frame = CGRect(x: 24.0, y: 40.0, width: max(0.0, self.page.bounds.width - 48.0), height: 60.0)
+    }
+
+    @objc private func retryPressed() {
+        if self.people.isEmpty && !self.loading {
+            self.empty.text = "Loading…"
+            self.load()
+        }
     }
 
     private func load() {
@@ -350,13 +400,16 @@ final class FlicksPeopleScreen: FlicksPageScreen, UITableViewDataSource, UITable
                 return
             }
             self.loading = false
-            self.more = more
-            self.people.append(contentsOf: people ?? [])
-            self.table.reloadData()
+            if let people {
+                // not after a failure: the rows would ask again at once, without end
+                self.more = more
+                self.people.append(contentsOf: people)
+                self.table.reloadData()
+            }
             if !self.people.isEmpty {
                 self.empty.text = ""
             } else if people == nil {
-                self.empty.text = FlicksController.errorText(error)
+                self.empty.text = FlicksController.errorText(error) + "\nTap to try again"
             } else {
                 self.empty.text = self.followers ? "No followers yet" : "Not following anyone yet"
             }
@@ -392,11 +445,11 @@ final class FlicksPeopleScreen: FlicksPageScreen, UITableViewDataSource, UITable
         let on = !person.following
         person.following = on
         self.table.reloadData()
-        self.flicksController.request(on ? "POST" : "DELETE", "/v1/users/\(person.id)/follow", completion: { [weak self] json, error in
-            if json == nil {
+        self.flicksController.setFollowing(person.id, on, completion: { [weak self] error in
+            if let error {
                 person.following = !on
                 self?.table.reloadData()
-                self?.toast(FlicksController.errorText(error ?? ""))
+                self?.toast(FlicksController.errorText(error))
             }
         })
     }

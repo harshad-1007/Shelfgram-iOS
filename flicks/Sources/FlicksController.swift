@@ -32,6 +32,7 @@ final class FlickAuthor {
     let followings: Int
     let likes: Int
     let flicks: Int
+    let products: Int
 
     init(_ json: [String: Any]) {
         self.id = integer(json["id"])
@@ -45,6 +46,7 @@ final class FlickAuthor {
         self.followings = Int(integer(json["followings"]))
         self.likes = Int(integer(json["likes"]))
         self.flicks = Int(integer(json["reels"]))
+        self.products = Int(integer(json["products"]))
     }
 }
 
@@ -130,6 +132,10 @@ final class FlicksUpload {
 /// Everything the app asks the Flicks server, one object per account. Used on the main thread only.
 public final class FlicksController {
     static let uploadsChanged = Notification.Name("ShelfgramFlicksUploadsChanged")
+    /// Something about the Flicks on other pages is new: "user" and "following", "removedFlick", "removedUser" or "saved".
+    static let flicksChanged = Notification.Name("ShelfgramFlicksChanged")
+    /// The numbers of somebody's profile are new.
+    static let peopleChanged = Notification.Name("ShelfgramFlicksPeopleChanged")
     static let maximumDuration: Double = 179.0
     static let maximumSize: Int64 = 300 * 1024 * 1024
 
@@ -235,11 +241,17 @@ public final class FlicksController {
         case "too_fast":
             return "Too many at once. Try again in a while."
         case "too_big":
-            return "This video is too big."
+            return "This file is too big."
         case "too_long":
             return "This video is too long."
         case "not_found", "blocked":
             return "This is no longer available."
+        case "not_photo", "no_photo":
+            return "This photo can't be used."
+        case "too_many":
+            return "Your shop is full."
+        case "interrupted":
+            return "Stopped because the app was left. Try again."
         case "not_video", "bad_video", "too_short":
             return "This video can't be used."
         default:
@@ -402,10 +414,12 @@ public final class FlicksController {
     func loadUser(_ id: Int64, completion: @escaping (FlickAuthor?, String) -> Void) {
         self.request("GET", "/v1/users/\(id)", completion: { [weak self] json, error in
             let author = json.flatMap { FlickAuthor($0) }
-            if let author {
-                self?.known[id] = author
-            } else if error == "not_found" {
-                self?.known[id] = nil
+            if let self, author != nil || error == "not_found" {
+                let before = self.known[id]
+                self.known[id] = author
+                if before?.followers != author?.followers || before?.followings != author?.followings || before?.flicks != author?.flicks || before?.products != author?.products {
+                    NotificationCenter.default.post(name: FlicksController.peopleChanged, object: self)
+                }
             }
             completion(author, error ?? "")
         })
@@ -444,36 +458,113 @@ public final class FlicksController {
         self.request("POST", "/v1/reels/\(flickId)/view", ["ms": milliseconds], completion: { _, _ in })
     }
 
-    // MARK: the row in a Telegram profile
-
-    /// People who never opened Flicks ask the server nothing about anybody.
-    public var isUsed: Bool {
-        return UserDefaults.standard.bool(forKey: "shelfgram_flicks_used_\(self.userId)")
+    /// The numbers in the person's own profile are asked for anew, after a follow or a new product.
+    func refreshMe() {
+        self.loadUser(self.userId, completion: { _, _ in })
     }
 
-    /// What the profile row says, nil when this person is not on Flicks. `updated` is called when that changes.
-    public func profileText(userId: Int64, updated: @escaping () -> Void) -> String? {
-        guard self.isUsed else {
+    func tell(_ info: [AnyHashable: Any]) {
+        NotificationCenter.default.post(name: FlicksController.flicksChanged, object: self, userInfo: info)
+    }
+
+    func setFollowing(_ userId: Int64, _ on: Bool, completion: @escaping (String?) -> Void) {
+        self.request(on ? "POST" : "DELETE", "/v1/users/\(userId)/follow", completion: { [weak self] json, error in
+            if json != nil {
+                self?.tell(["user": userId, "following": on])
+                self?.refreshMe()
+            }
+            completion(json == nil ? error ?? "server" : nil)
+        })
+    }
+
+    // MARK: the shop
+
+    func loadProducts(_ userId: Int64, before: Int64?, completion: @escaping ([ShopProduct]?, Bool, String) -> Void) {
+        self.request("GET", "/v1/users/\(userId)/products" + (before.flatMap { "?before=\($0)" } ?? ""), completion: { json, error in
+            guard let json else {
+                completion(nil, false, error ?? "server")
+                return
+            }
+            let list = json["products"] as? [[String: Any]] ?? []
+            completion(list.map { ShopProduct($0) }, boolean(json["more"]), "")
+        })
+    }
+
+    /// Adds a product, or changes the one with `id`. `photo` is JPEG; without one the old photo stays.
+    func saveProduct(id: String?, name: String, price: String, details: String, photo: Data?, completion: @escaping (ShopProduct?, String) -> Void) {
+        let save: (String?) -> Void = { [weak self] photoId in
+            var body: [String: Any] = ["name": name, "price": price, "description": details]
+            if let photoId {
+                body["photo"] = photoId
+            }
+            self?.request("POST", "/v1/products" + (id.flatMap { "/" + $0 } ?? ""), body, completion: { json, error in
+                if json != nil {
+                    self?.refreshMe()
+                }
+                completion(json.flatMap { ShopProduct($0) }, error ?? "")
+            })
+        }
+        guard let photo else {
+            save(nil)
+            return
+        }
+        // a small question first, so that the token is good when the photo goes out
+        self.request("GET", "/v1/saved?offset=0", completion: { [weak self] json, error in
+            guard json != nil, let token = self?.token, let url = URL(string: FlicksController.server + "/v1/products/photo") else {
+                completion(nil, error ?? "server")
+                return
+            }
+            var request = URLRequest(url: url)
+            request.httpMethod = "POST"
+            request.timeoutInterval = 60.0
+            request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
+            request.setValue("image/jpeg", forHTTPHeaderField: "Content-Type")
+            FlicksController.session.uploadTask(with: request, from: photo, completionHandler: { data, response, _ in
+                let answer = FlicksController.read(data, response)
+                DispatchQueue.main.async {
+                    if let photoId = answer.0?["photo"] as? String {
+                        save(photoId)
+                    } else {
+                        completion(nil, answer.2 ?? "server")
+                    }
+                }
+            }).resume()
+        })
+    }
+
+    func deleteProduct(_ id: String, completion: @escaping (String?) -> Void) {
+        self.request("DELETE", "/v1/products/\(id)", completion: { [weak self] json, error in
+            if json != nil {
+                self?.refreshMe()
+            }
+            completion(json == nil ? error ?? "server" : nil)
+        })
+    }
+
+    // MARK: the rows in a Telegram profile
+
+    /// Somebody's numbers for a profile. In other people's profiles nothing is asked until Flicks was used once:
+    /// who never opens Flicks tells the server nothing about anybody.
+    /// `updated` runs when the server has told other numbers than before.
+    public func profile(userId: Int64, updated: (() -> Void)? = nil) -> FlicksProfileNumbers? {
+        let isMe = userId == self.userId
+        guard isMe || UserDefaults.standard.bool(forKey: "shelfgram_flicks_used_\(self.userId)") else {
             return nil
         }
         let now = CACurrentMediaTime()
         if now - (self.knownAsked[userId] ?? -1000.0) > 30.0 {
             self.knownAsked[userId] = now
-            let before = self.knownText(userId)
-            self.loadUser(userId, completion: { [weak self] _, _ in
-                if let self, self.knownText(userId) != before {
-                    updated()
+            let before = self.known[userId]
+            self.loadUser(userId, completion: { author, _ in
+                if let author, before == nil || (before?.products == 0) != (author.products == 0) {
+                    updated?()
                 }
             })
         }
-        return self.knownText(userId)
-    }
-
-    private func knownText(_ userId: Int64) -> String? {
-        guard let author = self.known[userId] else {
-            return nil
+        if let author = self.known[userId] {
+            return FlicksProfileNumbers(flicks: author.flicks, followers: author.followers, following: author.followings, products: author.products)
         }
-        return author.followers == 1 ? "1 follower" : "\(flicksNumber(author.followers)) followers"
+        return isMe ? FlicksProfileNumbers(flicks: nil, followers: nil, following: nil, products: nil) : nil
     }
 
     // MARK: a new Flick
@@ -528,6 +619,7 @@ public final class FlicksController {
                 upload.error = error
             } else {
                 upload.state = .done
+                self?.refreshMe()
             }
             self?.changed()
             endBackground()
@@ -550,9 +642,9 @@ public final class FlicksController {
             proceed(prepared)
             return
         }
-        flicksPrepareVideo(upload.source, completion: { file in
+        flicksPrepareVideo(upload.source, completion: { file, problem in
             guard let file else {
-                end("bad_video")
+                end(problem)
                 return
             }
             upload.prepared = file
@@ -650,11 +742,11 @@ func flicksNumber(_ value: Int) -> String {
 }
 
 /// Makes a plain mp4 of at most 1080p and three minutes, whatever the camera or another app recorded.
-private func flicksPrepareVideo(_ source: URL, completion: @escaping (URL?) -> Void) {
+private func flicksPrepareVideo(_ source: URL, completion: @escaping (URL?, String) -> Void) {
     let asset = AVURLAsset(url: source)
     let result = FlicksController.uploadFolder.appendingPathComponent(UUID().uuidString + ".mp4")
-    guard !asset.tracks(withMediaType: .video).isEmpty, let export = AVAssetExportSession(asset: asset, presetName: AVAssetExportPreset1920x1080) ?? AVAssetExportSession(asset: asset, presetName: AVAssetExportPresetMediumQuality) else {
-        completion(nil)
+    guard !asset.tracks(withMediaType: .video).isEmpty, let export = AVAssetExportSession(asset: asset, presetName: AVAssetExportPreset1280x720) ?? AVAssetExportSession(asset: asset, presetName: AVAssetExportPresetMediumQuality) else {
+        completion(nil, "bad_video")
         return
     }
     export.outputURL = result
@@ -665,8 +757,9 @@ private func flicksPrepareVideo(_ source: URL, completion: @escaping (URL?) -> V
     }
     export.exportAsynchronously(completionHandler: {
         let done = export.status == .completed
+        let left = export.status == .cancelled || (export.error as NSError?)?.code == AVError.Code.operationInterrupted.rawValue
         DispatchQueue.main.async {
-            completion(done ? result : nil)
+            completion(done ? result : nil, left ? "interrupted" : "bad_video")
         }
     })
 }

@@ -138,6 +138,8 @@ private final class FlicksCommentsController: UIViewController, UITableViewDataS
         self.empty.textAlignment = .center
         self.empty.numberOfLines = 0
         self.empty.text = "Loading…"
+        self.empty.isUserInteractionEnabled = true
+        self.empty.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(self.retryPressed)))
         self.field.placeholder = "Add a comment…"
         self.field.font = UIFont.systemFont(ofSize: 16.0)
         self.field.textColor = self.colors.text
@@ -191,6 +193,13 @@ private final class FlicksCommentsController: UIViewController, UITableViewDataS
         self.dismiss(animated: true, completion: nil)
     }
 
+    @objc private func retryPressed() {
+        if self.comments.isEmpty && !self.loading {
+            self.empty.text = "Loading…"
+            self.load()
+        }
+    }
+
     private func load() {
         if self.loading {
             return
@@ -201,13 +210,15 @@ private final class FlicksCommentsController: UIViewController, UITableViewDataS
                 return
             }
             self.loading = false
-            self.more = more
+            if comments != nil {
+                self.more = more
+            }
             if let comments {
                 self.comments.append(contentsOf: comments)
                 self.table.reloadData()
                 self.updateEmpty()
             } else if self.comments.isEmpty {
-                self.empty.text = FlicksController.errorText(error)
+                self.empty.text = FlicksController.errorText(error) + "\nTap to try again"
             }
         })
     }

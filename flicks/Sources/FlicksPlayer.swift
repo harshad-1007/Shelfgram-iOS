@@ -107,6 +107,7 @@ final class FlicksImages {
     private static let cache: NSCache<NSURL, UIImage> = {
         let cache = NSCache<NSURL, UIImage>()
         cache.countLimit = 200
+        cache.totalCostLimit = 120 * 1024 * 1024
         return cache
     }()
 
@@ -117,10 +118,10 @@ final class FlicksImages {
         }
         URLSession.shared.dataTask(with: url, completionHandler: { data, response, _ in
             let loaded = (response as? HTTPURLResponse)?.statusCode == 200
-            let image: UIImage? = loaded ? data.flatMap { UIImage(data: $0) } : nil
+            let image: UIImage? = loaded ? data.flatMap { UIImage(data: $0) }.flatMap { $0.preparingForDisplay() ?? $0 } : nil
             DispatchQueue.main.async {
                 if let image {
-                    FlicksImages.cache.setObject(image, forKey: url as NSURL)
+                    FlicksImages.cache.setObject(image, forKey: url as NSURL, cost: Int(image.size.width * image.size.height * image.scale * image.scale * 4.0))
                 }
                 completion(image)
             }
