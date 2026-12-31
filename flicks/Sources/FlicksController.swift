@@ -172,6 +172,8 @@ public final class FlicksController {
     private(set) var uploads: [FlicksUpload] = []
     private var known: [Int64: FlickAuthor] = [:]
     private var knownAsked: [Int64: Double] = [:]
+    private var shown: [Int64: [ShopProduct]] = [:]
+    private var ready = Set<Int64>()
 
     private init(context: AccountContext, userId: Int64) {
         self.context = context
@@ -200,6 +202,8 @@ public final class FlicksController {
             controller.token = nil
             controller.known.removeAll()
             controller.knownAsked.removeAll()
+            controller.shown.removeAll()
+            controller.ready.removeAll()
         }
     }
 
@@ -542,11 +546,18 @@ public final class FlicksController {
         })
     }
 
+    /// A hidden product stays in the shop, but only its owner sees it.
+    func setProductHidden(_ id: String, _ hidden: Bool, completion: @escaping (String?) -> Void) {
+        self.request("POST", "/v1/products/\(id)/hide", ["hidden": hidden], completion: { json, error in
+            completion(json == nil ? error ?? "server" : nil)
+        })
+    }
+
     // MARK: the rows in a Telegram profile
 
     /// Somebody's numbers for a profile. In other people's profiles nothing is asked until Flicks was used once:
     /// who never opens Flicks tells the server nothing about anybody.
-    /// `updated` runs when the server has told other numbers than before.
+    /// `updated` runs when the server has told what changes the page: the first numbers, or products.
     public func profile(userId: Int64, updated: (() -> Void)? = nil) -> FlicksProfileNumbers? {
         let isMe = userId == self.userId
         guard isMe || UserDefaults.standard.bool(forKey: "shelfgram_flicks_used_\(self.userId)") else {
@@ -555,17 +566,57 @@ public final class FlicksController {
         let now = CACurrentMediaTime()
         if now - (self.knownAsked[userId] ?? -1000.0) > 30.0 {
             self.knownAsked[userId] = now
-            let before = self.known[userId]
-            self.loadUser(userId, completion: { author, _ in
-                if let author, before == nil || (before?.products == 0) != (author.products == 0) {
-                    updated?()
+            let isNew = !self.ready.contains(userId)
+            self.loadUser(userId, completion: { [weak self] author, _ in
+                guard let self else {
+                    return
                 }
+                self.ready.insert(userId)
+                guard let author else {
+                    if isNew {
+                        updated?()
+                    }
+                    return
+                }
+                if isMe || author.products == 0 {
+                    if isNew || self.shown[userId]?.isEmpty == false {
+                        self.shown[userId] = nil
+                        updated?()
+                    }
+                    return
+                }
+                // together with the numbers, so that the page moves once
+                if isNew {
+                    self.ready.remove(userId)
+                }
+                self.loadProducts(userId, before: nil, completion: { [weak self] products, _, _ in
+                    if let self {
+                        self.ready.insert(userId)
+                        if let products {
+                            self.shown[userId] = products
+                        }
+                    }
+                    updated?()
+                })
             })
         }
-        if let author = self.known[userId] {
+        if let author = self.known[userId], isMe || self.ready.contains(userId) {
             return FlicksProfileNumbers(flicks: author.flicks, followers: author.followers, following: author.followings, products: author.products)
         }
         return isMe ? FlicksProfileNumbers(flicks: nil, followers: nil, following: nil, products: nil) : nil
+    }
+
+    /// What somebody else's profile shows of their shop.
+    func shownProducts(_ userId: Int64) -> [ShopProduct] {
+        return self.shown[userId] ?? []
+    }
+
+    public func hasShownProducts(userId: Int64) -> Bool {
+        return !self.shownProducts(userId).isEmpty
+    }
+
+    func removeShown(_ product: ShopProduct, userId: Int64) {
+        self.shown[userId]?.removeAll(where: { $0.id == product.id })
     }
 
     // MARK: a new Flick

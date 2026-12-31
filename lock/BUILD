@@ -9,6 +9,7 @@ swift_library(
     deps = [
         "//submodules/SSignalKit/SwiftSignalKit",
         "//submodules/TelegramCore",
+        "//submodules/Postbox",
     ],
     visibility = [
         "//visibility:public",

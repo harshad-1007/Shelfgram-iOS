@@ -3,6 +3,7 @@ import UIKit
 import LocalAuthentication
 import SwiftSignalKit
 import TelegramCore
+import Postbox
 
 /// Chat folders behind Face ID, Touch ID or the iPhone's passcode, one object per account.
 ///
@@ -205,9 +206,9 @@ public final class FolderLock {
         let engine = TelegramEngine(account: account)
         self.rulesDisposable = combineLatest(queue: Queue.mainQueue(),
             engine.peers.updatedChatListFiltersInfo(),
-            engine.data.subscribe(TelegramEngine.EngineData.Item.Contacts.List(includePresences: false))
+            account.postbox.contactPeerIdsView() // Telegram's own list: the app's lists show other people
         ).start(next: { [weak self] folders, contacts in
-            self?.foldersUpdated(folders.filters, synchronized: folders.synchronized, contacts: Set(contacts.peers.map { $0.id }))
+            self?.foldersUpdated(folders.filters, synchronized: folders.synchronized, contacts: contacts.peerIds)
         })
 
         let center = NotificationCenter.default

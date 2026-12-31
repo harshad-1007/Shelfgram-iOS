@@ -104,6 +104,21 @@ def flicks(edit):
     case flicks
     case calls
 '''),
+        ('''    case peerInfo
+    case agentProviders
+''', '''    case peerInfo
+    case products
+    case peerActions
+    case agentProviders
+'''),
+        ('''        if !isMyProfile {
+            if !data.isContact, user.botInfo == nil {
+''', '''        if !isMyProfile {
+            if user.botInfo == nil, FlicksController.get(context).hasShownProducts(userId: flicksUserId) {
+                currentPeerInfoSection = .peerActions
+            }
+            if !data.isContact, user.botInfo == nil {
+'''),
         ('''        if let phone = user.phone {
             let formattedPhone = formatPhoneNumber(context: context, number: phone)
 ''', '''        let flicksUserId = user.id.id._internalGetInt64Value()
@@ -121,8 +136,12 @@ def flicks(edit):
                 interaction.getController()?.push(controller)
             }))
             let productCount = flicksNumbers.products ?? 0
-            if productCount > 0 || user.id == context.account.peerId {
-                items[.flicks]!.append(PeerInfoScreenDisclosureItem(id: 11001, label: productCount > 0 ? .text("\\(productCount)") : .none, text: "Shop", icon: FlicksRowIcon.shop.image(), action: {
+            if user.id == context.account.peerId {
+                items[.flicks]!.append(PeerInfoScreenDisclosureItem(id: 11001, label: productCount > 0 ? .text("\\(productCount)") : .none, text: "My Shop", icon: FlicksRowIcon.shop.image(), action: {
+                    interaction.getController()?.push(flicksShopScreen(context: context, userId: flicksUserId, name: flicksName))
+                }))
+            } else if FlicksController.get(context).hasShownProducts(userId: flicksUserId) {
+                items[.products]!.append(PeerInfoScreenProductsItem(id: 11002, userId: flicksUserId, interaction: interaction, openAll: {
                     interaction.getController()?.push(flicksShopScreen(context: context, userId: flicksUserId, name: flicksName))
                 }))
             }

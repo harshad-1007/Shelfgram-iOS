@@ -67,3 +67,53 @@ private final class PeerInfoScreenFlicksItemNode: PeerInfoScreenItemNode {
         return height
     }
 }
+
+/// Shelfgram: what somebody offers, with a title over it.
+final class PeerInfoScreenProductsItem: PeerInfoScreenItem {
+    let id: AnyHashable
+    let userId: Int64
+    let interaction: PeerInfoInteraction
+    let openAll: () -> Void
+    
+    init(id: AnyHashable, userId: Int64, interaction: PeerInfoInteraction, openAll: @escaping () -> Void) {
+        self.id = id
+        self.userId = userId
+        self.interaction = interaction
+        self.openAll = openAll
+    }
+    
+    func node() -> PeerInfoScreenItemNode {
+        return PeerInfoScreenProductsItemNode()
+    }
+}
+
+private final class PeerInfoScreenProductsItemNode: PeerInfoScreenItemNode {
+    private var products: FlicksProductsView?
+    private var productsUserId: Int64?
+    
+    override func update(context: AccountContext, width: CGFloat, safeInsets: UIEdgeInsets, presentationData: PresentationData, item: PeerInfoScreenItem, topItem: PeerInfoScreenItem?, bottomItem: PeerInfoScreenItem?, hasCorners: Bool, transition: ContainedViewLayoutTransition) -> CGFloat {
+        guard let item = item as? PeerInfoScreenProductsItem else {
+            return 10.0
+        }
+        
+        let products: FlicksProductsView
+        if let current = self.products, self.productsUserId == item.userId {
+            products = current
+        } else {
+            self.products?.removeFromSuperview()
+            products = FlicksProductsView(context: context, userId: item.userId)
+            self.products = products
+            self.productsUserId = item.userId
+            self.view.addSubview(products)
+        }
+        products.openAll = item.openAll
+        products.changed = { [weak interaction = item.interaction] in
+            interaction?.requestLayout(false)
+        }
+        
+        let contentWidth = max(0.0, width - safeInsets.left - safeInsets.right)
+        let height = products.update(width: contentWidth, text: presentationData.theme.list.itemPrimaryTextColor, controller: item.interaction.getController())
+        products.frame = CGRect(origin: CGPoint(x: safeInsets.left, y: 0.0), size: CGSize(width: contentWidth, height: height))
+        return height
+    }
+}

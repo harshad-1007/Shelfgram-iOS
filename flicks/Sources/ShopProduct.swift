@@ -5,9 +5,10 @@ import AccountContext
 
 /// A product in full: the card grows out of its place in the shop.
 final class ShopProductController: UIViewController, UIScrollViewDelegate {
-    var liked: (() -> Void)?
     var message: (() -> Void)?
     var edit: (() -> Void)?
+    /// The product was hidden or shown again.
+    var changed: (() -> Void)?
     var removed: ((String) -> Void)?
 
     private let context: AccountContext
@@ -19,16 +20,15 @@ final class ShopProductController: UIViewController, UIScrollViewDelegate {
     private let card = UIView()
     private let scroll = UIScrollView()
     private let photo = FlicksImageView()
-    private let heart = ShopHeartButton(frame: CGRect())
     private let close = FlicksButton.icon(.close, size: 22.0, label: "Close")
     private let name = flicksLabel(26.0, .semibold)
     private let price = flicksLabel(34.0, .semibold)
-    private let likes = flicksLabel(14.0, color: ShopStyle.gray)
     private let avatar: FlicksAvatarView
     private let seller = flicksLabel(15.0, .medium)
     private let details = UITextView()
     private let main: FlicksButton
     private let other: FlicksButton
+    private let hide: FlicksButton
     private var appeared = false
     private var closing = false
 
@@ -40,6 +40,7 @@ final class ShopProductController: UIViewController, UIScrollViewDelegate {
         self.avatar = FlicksAvatarView(context: context, side: 32.0)
         self.main = FlicksButton.text(product.user.me ? "Edit" : "Message seller", size: 16.0, color: ShopStyle.card, background: ShopStyle.button)
         self.other = FlicksButton.text(product.user.me ? "Delete" : "Report", size: 15.0, color: .white, background: UIColor(white: 1.0, alpha: 0.12))
+        self.hide = FlicksButton.text(product.hidden ? "Show" : "Hide", size: 15.0, color: .white, background: UIColor(white: 1.0, alpha: 0.12))
         super.init(nibName: nil, bundle: nil)
         self.modalPresentationStyle = .overFullScreen
     }
@@ -92,18 +93,10 @@ final class ShopProductController: UIViewController, UIScrollViewDelegate {
         self.details.textContainerInset = .zero
         self.details.textContainer.lineFragmentPadding = 0.0
         self.details.text = self.product.details
-        for view in [self.photo, self.name, self.price, self.likes, self.avatar, self.seller, self.details] as [UIView] {
+        for view in [self.photo, self.name, self.price, self.avatar, self.seller, self.details] as [UIView] {
             self.scroll.addSubview(view)
         }
 
-        self.heart.action = { [weak self] in
-            guard let self else {
-                return
-            }
-            self.liked?()
-            self.updateLikes()
-        }
-        self.scroll.addSubview(self.heart)
         self.close.backgroundColor = ShopStyle.card
         self.close.layer.cornerRadius = 20.0
         self.close.action = { [weak self] in
@@ -124,15 +117,12 @@ final class ShopProductController: UIViewController, UIScrollViewDelegate {
             self?.otherPressed()
         }
         self.card.addSubview(self.other)
-        self.updateLikes()
-    }
-
-    private func updateLikes() {
-        self.heart.set(liked: self.product.liked, side: 40.0)
-        self.likes.text = self.product.likes == 0 ? "" : flicksNumber(self.product.likes) + (self.product.likes == 1 ? " like" : " likes")
-        if self.isViewLoaded {
-            self.view.setNeedsLayout()
+        self.hide.layer.cornerRadius = 25.0
+        self.hide.isHidden = !self.product.user.me
+        self.hide.action = { [weak self] in
+            self?.hidePressed()
         }
+        self.card.addSubview(self.hide)
     }
 
     override func viewDidLayoutSubviews() {
@@ -151,8 +141,6 @@ final class ShopProductController: UIViewController, UIScrollViewDelegate {
         let textWidth = width - left * 2.0
         let photoHeight = min(width - edge * 2.0, floor(available * 0.5))
         self.photo.frame = CGRect(x: edge, y: edge, width: width - edge * 2.0, height: photoHeight)
-        self.heart.bounds = CGRect(x: 0.0, y: 0.0, width: 48.0, height: 48.0)
-        self.heart.center = CGPoint(x: self.photo.frame.maxX - 28.0, y: self.photo.frame.maxY - 28.0)
         self.close.bounds = CGRect(x: 0.0, y: 0.0, width: 40.0, height: 40.0)
         self.close.center = CGPoint(x: width - edge - 28.0, y: edge + 28.0)
 
@@ -164,9 +152,7 @@ final class ShopProductController: UIViewController, UIScrollViewDelegate {
         self.price.frame = CGRect(x: left, y: y, width: textWidth, height: priceHeight)
         y += priceHeight + 12.0
         self.avatar.frame = CGRect(x: left, y: y, width: 32.0, height: 32.0)
-        let likesWidth = ceil(self.likes.sizeThatFits(CGSize(width: 160.0, height: 32.0)).width)
-        self.likes.frame = CGRect(x: width - left - likesWidth, y: y, width: likesWidth, height: 32.0)
-        self.seller.frame = CGRect(x: left + 42.0, y: y, width: max(0.0, textWidth - 52.0 - likesWidth), height: 32.0)
+        self.seller.frame = CGRect(x: left + 42.0, y: y, width: max(0.0, textWidth - 42.0), height: 32.0)
         y += 32.0 + 16.0
         if !self.product.details.isEmpty {
             let detailsHeight = ceil(self.details.sizeThatFits(CGSize(width: textWidth, height: 100000.0)).height)
@@ -182,12 +168,16 @@ final class ShopProductController: UIViewController, UIScrollViewDelegate {
         self.card.center = CGPoint(x: safe.left + (size.width - safe.left - safe.right) / 2.0, y: safe.top + (size.height - safe.top - safe.bottom) / 2.0)
         self.scroll.frame = CGRect(x: 0.0, y: 0.0, width: width, height: height - footer)
         self.scroll.contentSize = CGSize(width: width, height: y)
-        let otherWidth: CGFloat = 96.0
+        let isMe = self.product.user.me
+        let otherWidth: CGFloat = isMe ? 82.0 : 96.0
+        let hideWidth: CGFloat = isMe ? otherWidth + 8.0 : 0.0
         let buttonY = height - 16.0 - 50.0
-        self.main.bounds = CGRect(x: 0.0, y: 0.0, width: textWidth + 8.0 - otherWidth - 10.0, height: 50.0)
+        self.main.bounds = CGRect(x: 0.0, y: 0.0, width: textWidth + 8.0 - otherWidth - hideWidth - 8.0, height: 50.0)
         self.main.center = CGPoint(x: left - 4.0 + self.main.bounds.width / 2.0, y: buttonY + 25.0)
         self.other.bounds = CGRect(x: 0.0, y: 0.0, width: otherWidth, height: 50.0)
         self.other.center = CGPoint(x: width - left + 4.0 - otherWidth / 2.0, y: buttonY + 25.0)
+        self.hide.bounds = self.other.bounds
+        self.hide.center = CGPoint(x: self.other.center.x - hideWidth, y: buttonY + 25.0)
     }
 
     override func viewDidAppear(_ animated: Bool) {
@@ -269,6 +259,29 @@ final class ShopProductController: UIViewController, UIScrollViewDelegate {
         sheet.addAction(UIAlertAction(title: "Cancel", style: .cancel, handler: nil))
         sheet.popoverPresentationController?.sourceView = self.other
         self.present(sheet, animated: true, completion: nil)
+    }
+
+    private func hidePressed() {
+        let hidden = !self.product.hidden
+        self.hide.isEnabled = false
+        self.flicksController.setProductHidden(self.product.id, hidden, completion: { [weak self, product = self.product, changed = self.changed] error in
+            if error == nil {
+                product.hidden = hidden
+                changed?()
+            }
+            guard let self, !self.closing else {
+                return
+            }
+            self.hide.isEnabled = true
+            let text: String
+            if let error {
+                text = FlicksController.errorText(error)
+            } else {
+                self.hide.setTitle(hidden ? "Show" : "Hide", for: .normal)
+                text = hidden ? "Hidden. Only you can see it now." : "Everyone can see it on your profile again."
+            }
+            flicksToast(text, in: self.view, bottom: self.view.safeAreaInsets.bottom)
+        })
     }
 
     private func delete() {

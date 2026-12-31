@@ -1,8 +1,6 @@
 import Foundation
 import UIKit
 import Display
-import SwiftSignalKit
-import TelegramCore
 import AccountContext
 
 private final class ShopCell: UICollectionViewCell {
@@ -46,7 +44,6 @@ final class ShopScreen: FlicksPageScreen, UICollectionViewDataSource, UICollecti
     private var loading = false
     private var loaded = false
     private var request = 0
-    private let peerDisposable = MetaDisposable()
 
     init(context: AccountContext, userId: Int64, name: String?) {
         self.userId = userId
@@ -63,10 +60,6 @@ final class ShopScreen: FlicksPageScreen, UICollectionViewDataSource, UICollecti
 
     required init(coder aDecoder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
-    }
-
-    deinit {
-        self.peerDisposable.dispose()
     }
 
     private var isMe: Bool {
@@ -175,11 +168,7 @@ final class ShopScreen: FlicksPageScreen, UICollectionViewDataSource, UICollecti
     func collectionView(_ collectionView: UICollectionView, cellForItemAt indexPath: IndexPath) -> UICollectionViewCell {
         let cell = collectionView.dequeueReusableCell(withReuseIdentifier: "product", for: indexPath)
         if let cell = cell as? ShopCell {
-            let product = self.products[indexPath.item]
-            cell.card.bind(product)
-            cell.card.heart.action = { [weak self] in
-                self?.like(product)
-            }
+            cell.card.bind(self.products[indexPath.item])
         }
         return cell
     }
@@ -206,11 +195,15 @@ final class ShopScreen: FlicksPageScreen, UICollectionViewDataSource, UICollecti
             source = cell.convert(cell.bounds, to: nil)
         }
         let controller = ShopProductController(context: self.context, product: product, source: source)
-        controller.liked = { [weak self] in
-            self?.like(product)
-        }
         controller.message = { [weak self] in
-            self?.message(product)
+            if let self {
+                shopMessageSeller(product, context: self.context, from: self, toast: { [weak self] text in
+                    self?.toast(text)
+                })
+            }
+        }
+        controller.changed = { [weak self] in
+            self?.updateCard(product)
         }
         controller.edit = { [weak self] in
             self?.edit(product)
@@ -231,21 +224,6 @@ final class ShopScreen: FlicksPageScreen, UICollectionViewDataSource, UICollecti
         if let index = self.products.firstIndex(where: { $0.id == product.id }), let cell = self.list.cellForItem(at: IndexPath(item: index, section: 0)) as? ShopCell {
             cell.card.bind(product)
         }
-    }
-
-    private func like(_ product: ShopProduct) {
-        let on = !product.liked
-        product.liked = on
-        product.likes = max(0, product.likes + (on ? 1 : -1))
-        self.updateCard(product)
-        self.flicksController.request(on ? "POST" : "DELETE", "/v1/products/\(product.id)/like", completion: { [weak self] json, error in
-            if json == nil && product.liked == on {
-                product.liked = !on
-                product.likes = max(0, product.likes + (on ? -1 : 1))
-                self?.updateCard(product)
-                self?.toast(FlicksController.errorText(error ?? ""))
-            }
-        })
     }
 
     private func edit(_ product: ShopProduct?) {
@@ -269,47 +247,5 @@ final class ShopScreen: FlicksPageScreen, UICollectionViewDataSource, UICollecti
         navigation.overrideUserInterfaceStyle = self.colors.style
         navigation.view.tintColor = flicksOrange
         root.present(navigation, animated: true, completion: nil)
-    }
-
-    // MARK: the chat with the seller
-
-    private func message(_ product: ShopProduct) {
-        let peerId = EnginePeer.Id(namespace: Namespaces.Peer.CloudUser, id: EnginePeer.Id.Id._internalFromInt64Value(product.user.id))
-        self.peerDisposable.set((self.context.engine.data.get(TelegramEngine.EngineData.Item.Peer.Peer(id: peerId))
-        |> deliverOnMainQueue).start(next: { [weak self] peer in
-            guard let self else {
-                return
-            }
-            if let peer {
-                self.openChat(peer, product)
-            } else if !product.user.username.isEmpty {
-                self.findSeller(product)
-            } else {
-                self.toast("This person can't be reached.")
-            }
-        }))
-    }
-
-    private func findSeller(_ product: ShopProduct) {
-        self.peerDisposable.set((self.context.engine.peers.resolvePeerByName(name: product.user.username, referrer: nil)
-        |> deliverOnMainQueue).start(next: { [weak self] result in
-            guard let self, case let .result(peer) = result else {
-                return
-            }
-            // a username can move to somebody else
-            if let peer, peer.id.id._internalGetInt64Value() == product.user.id {
-                self.openChat(peer, product)
-            } else {
-                self.toast("This person can't be reached.")
-            }
-        }))
-    }
-
-    private func openChat(_ peer: EnginePeer, _ product: ShopProduct) {
-        guard let navigationController = self.navigationController as? NavigationController else {
-            return
-        }
-        let text = NSAttributedString(string: "Hi! Is “\(product.name)” (\(product.price)) still available?")
-        self.context.sharedContext.navigateToChatController(NavigateToChatControllerParams(navigationController: navigationController, context: self.context, chatLocation: .peer(peer), updateTextInputState: ChatTextInputState(inputText: text)))
     }
 }
