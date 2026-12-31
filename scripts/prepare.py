@@ -37,6 +37,15 @@ shutil.copy(HERE / 'branding/icon-1024.png', icon / 'Assets/Shelfgram.png')
                 'shadow': {'kind': 'none', 'opacity': 0.5}, 'translucency': {'enabled': False, 'value': 0.5}}],
     'supported-platforms': {'circles': ['watchOS'], 'squares': 'shared'}}, indent=2))
 
+# The other app icons are ours too, one for each colour of Shelfgram Premium and one without
+icons = ['ShelfOcean', 'ShelfViolet', 'ShelfEmerald', 'ShelfRose', 'ShelfMono']
+edit('Telegram/BUILD', ('"BlackIcon",\n    "BlackClassicIcon",\n    "BlackFilledIcon",\n    "BlueIcon",\n    "BlueClassicIcon",\n    "BlueFilledIcon",\n    "WhiteFilledIcon",\n    "New1",\n    "New2",\n    "Premium",\n    "PremiumBlack",\n    "PremiumTurbo",\n',
+                        ''.join(f'"{name}",\n    ' for name in icons).rstrip(' ')))
+for name in icons:
+    folder = SRC / f'Telegram/Telegram-iOS/{name}.alticon'
+    folder.mkdir(exist_ok=True)
+    for size in ('@2x', '@3x'): shutil.copy(HERE / f'branding/icons/{name}{size}.png', folder / f'{name}{size}.png')
+
 api_id = os.environ['TELEGRAM_API_ID'].strip()
 if not re.fullmatch(r'\d+', api_id): sys.exit('TELEGRAM_API_ID must be a number')
 (SRC / 'build-system/shelfgram.json').write_text(json.dumps({

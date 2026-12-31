@@ -2,11 +2,13 @@ import Foundation
 import UIKit
 import Display
 import AccountContext
+import TelegramPresentationData
 
 /// A product in full: the card grows out of its place in the shop.
 final class ShopProductController: UIViewController, UIScrollViewDelegate {
     var message: (() -> Void)?
     var edit: (() -> Void)?
+    var promote: (() -> Void)?
     /// What people say about the seller.
     var reviews: (() -> Void)?
     /// The product was hidden, shown again, sold out or not.
@@ -28,6 +30,7 @@ final class ShopProductController: UIViewController, UIScrollViewDelegate {
     private let rating = flicksLabel(13.0, color: ShopStyle.gray)
     private let sellerButton = UIButton(type: .custom)
     private let sold: FlicksButton
+    private let promoteButton = FlicksButton.text("Promote", size: 15.0, background: shelfgramFillColor)
     private let close = FlicksButton.icon(.close, size: 22.0, label: "Close")
     private let name = flicksLabel(26.0, .semibold)
     private let price = flicksLabel(34.0, .semibold)
@@ -61,6 +64,7 @@ final class ShopProductController: UIViewController, UIScrollViewDelegate {
     override func viewDidLoad() {
         super.viewDidLoad()
         self.overrideUserInterfaceStyle = .dark
+        self.flicksController.countProduct(self.product, asked: false)
         self.view.backgroundColor = .clear
         self.shade.backgroundColor = UIColor(white: 0.0, alpha: 0.6)
         self.shade.alpha = 0.0
@@ -98,7 +102,7 @@ final class ShopProductController: UIViewController, UIScrollViewDelegate {
             self.pager.addSubview(photo)
             self.photos.append(photo)
         }
-        for (label, color) in [(self.place, UIColor(white: 0.0, alpha: 0.6)), (self.soldLabel, UIColor(red: 0.788, green: 0.227, blue: 0.031, alpha: 1.0))] {
+        for (label, color) in [(self.place, UIColor(white: 0.0, alpha: 0.6)), (self.soldLabel, shelfgramOrange(0xc93a08))] {
             label.textAlignment = .center
             label.backgroundColor = color
             label.layer.cornerRadius = 14.0
@@ -126,10 +130,15 @@ final class ShopProductController: UIViewController, UIScrollViewDelegate {
         self.details.textContainerInset = .zero
         self.details.textContainer.lineFragmentPadding = 0.0
         self.details.text = self.product.details
-        for view in [self.pager, self.place, self.name, self.price, self.soldLabel, self.avatar, self.seller, self.rating, self.sellerButton, self.details, self.sold] as [UIView] {
+        for view in [self.pager, self.place, self.name, self.price, self.soldLabel, self.avatar, self.seller, self.rating, self.sellerButton, self.details, self.promoteButton, self.sold] as [UIView] {
             self.scroll.addSubview(view)
         }
 
+        self.promoteButton.layer.cornerRadius = 23.0
+        self.promoteButton.isHidden = !self.product.user.me
+        self.promoteButton.action = { [weak self] in
+            self?.closeCard(self?.promote)
+        }
         self.sold.layer.cornerRadius = 23.0
         self.sold.isHidden = !self.product.user.me
         self.sold.action = { [weak self] in
@@ -213,8 +222,11 @@ final class ShopProductController: UIViewController, UIScrollViewDelegate {
             self.details.frame = CGRect()
         }
         if self.product.user.me {
-            self.sold.bounds = CGRect(x: 0.0, y: 0.0, width: textWidth + 8.0, height: 46.0)
-            self.sold.center = CGPoint(x: width / 2.0, y: y + 23.0)
+            let half = floor(textWidth / 2.0)
+            self.sold.bounds = CGRect(x: 0.0, y: 0.0, width: half, height: 46.0)
+            self.sold.center = CGPoint(x: left - 4.0 + half / 2.0, y: y + 23.0)
+            self.promoteButton.bounds = self.sold.bounds
+            self.promoteButton.center = CGPoint(x: width - left + 4.0 - half / 2.0, y: y + 23.0)
             y += 46.0 + 16.0
         }
 

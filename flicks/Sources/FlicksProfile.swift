@@ -108,6 +108,11 @@ public func flicksStatsScreen(context: AccountContext) -> ViewController {
     return FlicksStatsScreen(context: context)
 }
 
+/// Shelfgram Premium, or the plan for sellers.
+public func flicksPlanScreen(context: AccountContext, seller: Bool) -> ViewController {
+    return ShelfPlanScreen(context: context, seller: seller)
+}
+
 /// What a person offers.
 public func flicksShopScreen(context: AccountContext, userId: Int64, name: String?) -> ViewController {
     return ShopScreen(context: context, userId: userId, name: name)

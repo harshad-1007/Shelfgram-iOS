@@ -94,6 +94,8 @@ public enum FlicksRowIcon {
     case shop
     case stats
     case reviews
+    case premium
+    case seller
 
     public func image() -> UIImage {
         let icon: FlicksIcon
@@ -108,6 +110,10 @@ public enum FlicksRowIcon {
             icon = .stats
         case .reviews:
             icon = .star
+        case .premium:
+            icon = .premium
+        case .seller:
+            icon = .promote
         }
         let size = CGSize(width: 30.0, height: 30.0)
         return UIGraphicsImageRenderer(size: size).image { _ in

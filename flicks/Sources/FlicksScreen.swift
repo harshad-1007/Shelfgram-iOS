@@ -6,6 +6,7 @@ import Display
 import SwiftSignalKit
 import TelegramCore
 import TelegramAudio
+import TelegramPresentationData
 import AccountContext
 
 private final class FlicksFeed {
@@ -50,7 +51,7 @@ public final class FlicksScreen: ViewController, UICollectionViewDataSource, UIC
     private let back = FlicksButton.icon(.back, size: 26.0, label: "Back")
     private let uploadBar = UIView()
     private let uploadText = flicksLabel(14.0)
-    private let uploadAction = FlicksButton.text("", size: 14.0, color: UIColor(red: 1.0, green: 0.48, blue: 0.27, alpha: 1.0))
+    private let uploadAction = FlicksButton.text("", size: 14.0, color: shelfgramOrange(0xff7a45))
     private let uploadProgress = UIView()
 
     private var topInset: CGFloat = 20.0
@@ -202,7 +203,7 @@ public final class FlicksScreen: ViewController, UICollectionViewDataSource, UIC
             self.bell.addShadow()
             self.root.addSubview(self.bell)
             self.bellCount.textAlignment = .center
-            self.bellCount.backgroundColor = UIColor(red: 0.851, green: 0.22, blue: 0.043, alpha: 1.0)
+            self.bellCount.backgroundColor = shelfgramOrange(0xd9380b)
             self.bellCount.layer.cornerRadius = 9.0
             self.bellCount.clipsToBounds = true
             self.bellCount.isUserInteractionEnabled = false
@@ -652,7 +653,7 @@ public final class FlicksScreen: ViewController, UICollectionViewDataSource, UIC
         var wanted: [Flick] = []
         for shift in [0, 1, -1] {
             let index = feed.position + shift
-            if index >= 0 && index < feed.flicks.count {
+            if index >= 0 && index < feed.flicks.count && !feed.flicks[index].isCard {
                 wanted.append(feed.flicks[index])
             }
         }
@@ -675,7 +676,7 @@ public final class FlicksScreen: ViewController, UICollectionViewDataSource, UIC
         for flick in wanted where self.players[flick.id] == nil {
             self.players[flick.id] = FlicksPlayer(url: FlicksController.url(flick.video))
         }
-        let play = self.canPlay && current != nil
+        let play = self.canPlay && current.map { !$0.isCard } ?? false
         self.updateSound(play || (self.hasSound && self.seeking))
         for cell in cells {
             guard let flick = cell.flick, let player = self.players[flick.id] else {
@@ -738,6 +739,9 @@ public final class FlicksScreen: ViewController, UICollectionViewDataSource, UIC
         }
         self.watchedSince = nil
         if let current = self.current, self.canPlay {
+            self.flicksController.countAd(current, tap: false)
+        }
+        if let current = self.current, self.canPlay, !current.isCard {
             if self.watching != current.id {
                 self.watching = current.id
                 self.watched = 0.0
@@ -843,6 +847,9 @@ public final class FlicksScreen: ViewController, UICollectionViewDataSource, UIC
         }
         let user = flick.user
         let on = !user.following
+        if on {
+            self.flicksController.countAd(flick, tap: true)
+        }
         self.setFollowing(user.id, on)
         self.flicksController.setFollowing(user.id, on, flick: flick.id, completion: { [weak self] error in
             guard let self else {
@@ -858,13 +865,50 @@ public final class FlicksScreen: ViewController, UICollectionViewDataSource, UIC
     }
 
     func flickAuthor(_ cell: FlicksCell) {
-        if let user = cell.flick?.user {
-            self.openAuthor(user.id, name: user.name)
+        if let flick = cell.flick {
+            self.flicksController.countAd(flick, tap: true)
+            self.openAuthor(flick.user.id, name: flick.user.name)
         }
     }
 
     private func openAuthor(_ id: Int64, name: String) {
         self.push(FlicksGridScreen(context: self.context, kind: .author(id: id, name: name)))
+    }
+
+    func flickCard(_ cell: FlicksCell, picture: UIView?) {
+        guard let flick = cell.flick, flick.isCard else {
+            return
+        }
+        self.flicksController.countAd(flick, tap: true)
+        guard let product = flick.product else {
+            self.context.sharedContext.applicationBindings.openUrl(flick.link)
+            return
+        }
+        guard let root = self.view.window?.rootViewController else {
+            return
+        }
+        let page = ShopProductController(context: self.context, product: product, source: picture.flatMap { $0.convert($0.bounds, to: nil) })
+        page.message = { [weak self] in
+            if let self {
+                shopMessageSeller(product, context: self.context, from: self, toast: { [weak self] text in
+                    self?.toast(text)
+                })
+            }
+        }
+        page.reviews = { [weak self] in
+            if let self {
+                self.push(ShopReviewsScreen(context: self.context, userId: product.user.id))
+            }
+        }
+        page.removed = { [weak self] text in
+            self?.remove(flickId: flick.id, userId: nil)
+            self?.toast(text)
+        }
+        root.present(page, animated: false, completion: nil)
+    }
+
+    func flickRemoveAds() {
+        self.push(ShelfPlanScreen(context: self.context, seller: false))
     }
 
     func flickComments(_ cell: FlicksCell) {
@@ -948,6 +992,13 @@ public final class FlicksScreen: ViewController, UICollectionViewDataSource, UIC
         if flick.user.me {
             sheet.addAction(UIAlertAction(title: "Statistics", style: .default, handler: { [weak self] _ in
                 self?.openStats(flick)
+            }))
+            sheet.addAction(UIAlertAction(title: "Promote", style: .default, handler: { [weak self] _ in
+                if let self {
+                    ShelfPromoteController.show(context: self.context, product: false, target: flick.id, name: flick.caption, cover: flick.cover, from: self, toast: { [weak self] text in
+                        self?.toast(text)
+                    })
+                }
             }))
             sheet.addAction(UIAlertAction(title: "Delete", style: .destructive, handler: { [weak self] _ in
                 self?.show(flicksConfirm(title: "Delete Flick?", text: "It will be gone for everyone, with its likes and comments.", button: "Delete", action: {

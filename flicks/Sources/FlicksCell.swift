@@ -13,6 +13,9 @@ protocol FlicksCellDelegate: AnyObject {
     func flickShare(_ cell: FlicksCell)
     func flickGift(_ cell: FlicksCell)
     func flickMore(_ cell: FlicksCell, source: UIView)
+    /// The card of a promoted product or an ad was tapped.
+    func flickCard(_ cell: FlicksCell, picture: UIView?)
+    func flickRemoveAds()
     func flickUserPaused(_ paused: Bool)
     func flickSeeking(_ seeking: Bool)
 }
@@ -140,6 +143,8 @@ final class FlicksCell: UICollectionViewCell, UIGestureRecognizerDelegate {
     private let likeCount = flicksLabel(12.0, .semibold, shadow: true)
     private let commentCount = flicksLabel(12.0, .semibold, shadow: true)
     let seek = FlicksSeekView()
+    private let promoted = flicksLabel(12.0, .semibold)
+    private var ad: FlicksAdView?
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -213,6 +218,12 @@ final class FlicksCell: UICollectionViewCell, UIGestureRecognizerDelegate {
         self.caption.isUserInteractionEnabled = true
         self.caption.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(self.captionTapped)))
         self.info.addSubview(self.caption)
+        self.promoted.text = "Promoted"
+        self.promoted.textAlignment = .center
+        self.promoted.backgroundColor = UIColor(white: 1.0, alpha: 0.2)
+        self.promoted.layer.cornerRadius = 11.0
+        self.promoted.clipsToBounds = true
+        self.info.addSubview(self.promoted)
         self.contentView.addSubview(self.info)
 
         for label in [self.likeCount, self.commentCount] {
@@ -307,7 +318,35 @@ final class FlicksCell: UICollectionViewCell, UIGestureRecognizerDelegate {
         self.avatar?.accessibilityLabel = flick.user.name
         flicksSetName(self.name, flick.user)
         self.caption.text = flick.caption
+        self.promoted.isHidden = flick.ad == 0
+        self.updateAd(flick)
         self.update()
+    }
+
+    /// A card covers the video and everything that belongs to it.
+    private func updateAd(_ flick: Flick) {
+        guard flick.isCard else {
+            self.ad?.isHidden = true
+            return
+        }
+        let ad: FlicksAdView
+        if let current = self.ad {
+            ad = current
+        } else {
+            ad = FlicksAdView(frame: self.contentView.bounds)
+            ad.open = { [weak self] in
+                if let self {
+                    self.delegate?.flickCard(self, picture: self.ad?.picture)
+                }
+            }
+            ad.removeAds = { [weak self] in
+                self?.delegate?.flickRemoveAds()
+            }
+            self.contentView.addSubview(ad)
+            self.ad = ad
+        }
+        ad.isHidden = false
+        ad.bind(flick, bottomInset: self.bottomInset)
     }
 
     /// Likes, comments, saves and follows changed.
@@ -349,6 +388,7 @@ final class FlicksCell: UICollectionViewCell, UIGestureRecognizerDelegate {
         self.shadeBottom.frame = CGRect(x: 0.0, y: size.height - 340.0, width: size.width, height: 340.0)
         CATransaction.commit()
 
+        self.ad?.frame = CGRect(origin: CGPoint(), size: size)
         self.touch.frame = CGRect(origin: CGPoint(), size: size)
         let center = CGPoint(x: size.width / 2.0, y: size.height / 2.0)
         self.pauseIcon.bounds = CGRect(x: 0.0, y: 0.0, width: 72.0, height: 72.0)
@@ -366,7 +406,11 @@ final class FlicksCell: UICollectionViewCell, UIGestureRecognizerDelegate {
         self.follow.frame = CGRect(x: 46.0 + nameWidth + 10.0, y: 3.0, width: followWidth, height: 30.0)
         let captionHeight = (self.caption.text ?? "").isEmpty ? 0.0 : ceil(self.caption.sizeThatFits(CGSize(width: infoWidth, height: 400.0)).height)
         self.caption.frame = CGRect(x: 0.0, y: 44.0, width: infoWidth, height: captionHeight)
-        let infoHeight = captionHeight > 0.0 ? 44.0 + captionHeight : 36.0
+        var infoHeight = captionHeight > 0.0 ? 44.0 + captionHeight : 36.0
+        if !self.promoted.isHidden {
+            self.promoted.frame = CGRect(x: 0.0, y: infoHeight + 8.0, width: 78.0, height: 22.0)
+            infoHeight += 30.0
+        }
         self.info.frame = CGRect(x: 14.0, y: size.height - self.bottomInset - 28.0 - infoHeight, width: infoWidth, height: infoHeight)
 
         var y: CGFloat = 0.0

@@ -143,6 +143,9 @@ def flicks(edit):
                 items[.flicks]!.append(PeerInfoScreenDisclosureItem(id: 11003, text: "Creator Stats", icon: FlicksRowIcon.stats.image(), action: {
                     interaction.getController()?.push(flicksStatsScreen(context: context))
                 }))
+                items[.flicks]!.append(PeerInfoScreenDisclosureItem(id: 11005, text: "Seller Plan", icon: FlicksRowIcon.seller.image(), action: {
+                    interaction.getController()?.push(flicksPlanScreen(context: context, seller: true))
+                }))
                 if let flicksRating = flicksNumbers.rating {
                     items[.flicks]!.append(PeerInfoScreenDisclosureItem(id: 11004, label: .text(flicksRating), text: flicksNumbers.trust, icon: FlicksRowIcon.reviews.image(), action: {
                         interaction.getController()?.push(flicksReviewsScreen(context: context, userId: flicksUserId))
@@ -177,6 +180,9 @@ def flicks(edit):
         }))
         items[.myProfile]!.append(PeerInfoScreenDisclosureItem(id: 11003, text: "Creator Stats", icon: FlicksRowIcon.stats.image(), action: {
             interaction.getController()?.push(flicksStatsScreen(context: context))
+        }))
+        items[.myProfile]!.append(PeerInfoScreenDisclosureItem(id: 11004, text: "Shelfgram Premium", icon: FlicksRowIcon.premium.image(), action: {
+            interaction.getController()?.push(flicksPlanScreen(context: context, seller: false))
         }))
 '''))
 

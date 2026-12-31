@@ -210,6 +210,13 @@ final class ShopScreen: FlicksPageScreen, UICollectionViewDataSource, UICollecti
         controller.changed = { [weak self] in
             self?.updateCard(product)
         }
+        controller.promote = { [weak self] in
+            if let self {
+                ShelfPromoteController.show(context: self.context, product: true, target: product.id, name: product.name, cover: product.photo, from: self, toast: { [weak self] text in
+                    self?.toast(text)
+                })
+            }
+        }
         controller.edit = { [weak self] in
             self?.edit(product)
         }

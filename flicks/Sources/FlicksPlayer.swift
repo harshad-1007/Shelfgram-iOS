@@ -1,8 +1,10 @@
 import Foundation
 import UIKit
 import AVFoundation
+import TelegramPresentationData
 
-let flicksOrange = UIColor(red: 1.0, green: 0.353, blue: 0.122, alpha: 1.0)
+/// Orange, or the colour chosen with Shelfgram Premium.
+let flicksOrange = shelfgramOrange(0xff5a1f)
 
 /// The video of one Flick, ready to play and starting over at its end.
 final class FlicksPlayer {

@@ -83,6 +83,15 @@ public final class Flick {
     let user: FlickAuthor
     /// Only in the author's own list of numbers.
     let stats: FlickStats?
+    /// The number of the request that puts this between the others, or 0.
+    let ad: Int64
+    var adSeen = false
+    /// A promoted product, or an ad of Shelfgram itself, has no video.
+    let product: ShopProduct?
+    let isCard: Bool
+    let title: String
+    let text: String
+    let button: String
 
     init(_ json: [String: Any]) {
         self.id = json["id"] as? String ?? ""
@@ -101,8 +110,16 @@ public final class Flick {
         self.views = Int(flicksInteger(json["views"]))
         self.liked = flicksBoolean(json["liked"])
         self.saved = flicksBoolean(json["saved"])
-        self.user = FlickAuthor(json["user"] as? [String: Any] ?? [:])
+        // an ad belongs to nobody: blocking or following a person must not touch it
+        self.user = FlickAuthor(json["user"] as? [String: Any] ?? ["id": -1])
         self.stats = (json["stats"] as? [String: Any]).flatMap { FlickStats($0) }
+        let kind = json["kind"] as? String ?? ""
+        self.ad = flicksInteger(json["ad"])
+        self.product = (json["product"] as? [String: Any]).flatMap { ShopProduct($0) }
+        self.isCard = kind == "product" || kind == "ad"
+        self.title = json["title"] as? String ?? ""
+        self.text = json["text"] as? String ?? ""
+        self.button = json["button"] as? String ?? ""
     }
 }
 
@@ -194,6 +211,7 @@ public final class FlicksController {
     /// Likes, comments, followers and reviews that have not been looked at.
     private(set) var unread = 0
     private var noticeTimer: Timer?
+    private var plansAsked = -10000.0
 
     private init(context: AccountContext, userId: Int64) {
         self.context = context
@@ -274,6 +292,12 @@ public final class FlicksController {
             return "This photo can't be used."
         case "too_many":
             return "Your shop is full."
+        case "need_plan":
+            return "This needs the Seller plan."
+        case "already":
+            return "You already asked for this, or it is running."
+        case "not_shown":
+            return "It is hidden or sold out, so nobody would see it."
         case "no_review":
             return "You can't review this seller."
         case "interrupted":
@@ -420,7 +444,7 @@ public final class FlicksController {
     }
 
     func loadFeed(following: Bool, exclude: [String], completion: @escaping ([Flick]?, Bool, String) -> Void) {
-        self.requestFlicks("POST", "/v1/feed", ["tab": following ? "following" : "foryou", "exclude": Array(exclude.suffix(500))], completion: completion)
+        self.requestFlicks("POST", "/v1/feed", ["tab": following ? "following" : "foryou", "exclude": Array(exclude.suffix(500)), "ads": !following], completion: completion)
     }
 
     func loadUserFlicks(_ userId: Int64, before: Int64?, completion: @escaping ([Flick]?, Bool, String) -> Void) {
@@ -668,7 +692,12 @@ public final class FlicksController {
         guard UIApplication.shared.applicationState == .active, UserDefaults.standard.bool(forKey: "shelfgram_flicks_used_\(self.userId)") else {
             return
         }
-        self.request("GET", "/v1/notices/unread", completion: { [weak self] json, _ in
+        if CACurrentMediaTime() - self.plansAsked > 1800.0 {
+            // Premium may have come or ended
+            self.plansAsked = CACurrentMediaTime()
+            self.loadPlans { _, _ in }
+        }
+        self.request("GET", "/v1/notices/unread?orders=1", completion: { [weak self] json, _ in
             if let json {
                 self?.setUnread(Int(flicksInteger(json["unread"])))
             }
@@ -683,7 +712,7 @@ public final class FlicksController {
     }
 
     func loadNotices(before: Int64?, completion: @escaping ([FlickNotice]?, Bool, String) -> Void) {
-        self.request("GET", "/v1/notices" + (before.flatMap { "?before=\($0)" } ?? ""), completion: { json, error in
+        self.request("GET", "/v1/notices?orders=1" + (before.flatMap { "&before=\($0)" } ?? ""), completion: { json, error in
             guard let json else {
                 completion(nil, false, error ?? "server")
                 return

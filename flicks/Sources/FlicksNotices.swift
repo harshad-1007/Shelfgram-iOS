@@ -3,7 +3,7 @@ import UIKit
 import Display
 import AccountContext
 
-/// Somebody liked, commented, followed or reviewed.
+/// Somebody liked, commented, followed or reviewed, or a request was answered.
 final class FlickNotice {
     let id: Int64
     let kind: String
@@ -14,6 +14,8 @@ final class FlickNotice {
     let text: String
     let stars: Int
     let user: FlickAuthor
+    /// Only with the kind "order": the answer to a request.
+    let order: ShelfOrder?
 
     init(_ json: [String: Any]) {
         self.id = flicksInteger(json["id"])
@@ -25,10 +27,22 @@ final class FlickNotice {
         self.text = json["text"] as? String ?? ""
         self.stars = Int(flicksInteger(json["stars"]))
         self.user = FlickAuthor(json["user"] as? [String: Any] ?? [:])
+        self.order = (json["order"] as? [String: Any]).flatMap { ShelfOrder($0) }
+    }
+
+    /// Stands in front, in bold.
+    var name: String {
+        guard let order = self.order else {
+            return self.user.name
+        }
+        return order.name + (order.isPromotion && !order.title.isEmpty ? " “\(order.line)”" : "")
     }
 
     /// What follows the name.
     var words: String {
+        if let order = self.order {
+            return order.status == "declined" ? ": your request was declined" : " is active until " + shelfDate(order.until)
+        }
         switch self.kind {
         case "like":
             return " liked your Flick"
@@ -89,6 +103,10 @@ final class FlicksNoticesScreen: FlicksTableScreen {
 
     override func open(row index: Int) {
         let notice = self.notices[index]
+        if let order = notice.order {
+            self.push(order.isPromotion ? ShelfOrdersScreen(context: self.context) : ShelfPlanScreen(context: self.context, seller: order.kind == "seller"))
+            return
+        }
         if notice.kind == "review" {
             self.push(ShopReviewsScreen(context: self.context, userId: self.flicksController.userId))
             return
@@ -118,6 +136,7 @@ final class FlicksNoticesScreen: FlicksTableScreen {
 private final class FlicksNoticeCell: UITableViewCell {
     private var avatar: FlicksAvatarView?
     private let place = UIView()
+    private let mark = UIImageView(image: FlicksIcon.promote.image(size: 24.0))
     private let words = flicksLabel(15.0)
     private let time = flicksLabel(13.0)
     private let cover = FlicksImageView()
@@ -129,6 +148,13 @@ private final class FlicksNoticeCell: UITableViewCell {
         self.cover.clipsToBounds = true
         self.cover.layer.cornerRadius = 8.0
         flicksFixSize(self.place, 44.0, 44.0)
+        self.mark.frame = CGRect(x: 0.0, y: 0.0, width: 44.0, height: 44.0)
+        self.mark.contentMode = .center
+        self.mark.tintColor = .white
+        self.mark.backgroundColor = flicksOrange
+        self.mark.layer.cornerRadius = 22.0
+        self.mark.clipsToBounds = true
+        self.place.addSubview(self.mark)
         self.cover.translatesAutoresizingMaskIntoConstraints = false
         // gives way when the stack hides it
         let coverWidth = self.cover.widthAnchor.constraint(equalToConstant: 36.0)
@@ -149,14 +175,19 @@ private final class FlicksNoticeCell: UITableViewCell {
             self.place.addSubview(avatar)
             self.avatar = avatar
         }
-        self.avatar?.set(notice.user)
-        let text = NSMutableAttributedString(string: notice.user.name, attributes: [.font: UIFont.systemFont(ofSize: 15.0, weight: .semibold), .foregroundColor: colors.text])
+        self.mark.isHidden = notice.order == nil
+        self.avatar?.isHidden = notice.order != nil
+        if notice.order == nil {
+            self.avatar?.set(notice.user)
+        }
+        let text = NSMutableAttributedString(string: notice.name, attributes: [.font: UIFont.systemFont(ofSize: 15.0, weight: .semibold), .foregroundColor: colors.text])
         text.append(NSAttributedString(string: notice.words, attributes: [.font: UIFont.systemFont(ofSize: 15.0), .foregroundColor: colors.text]))
         self.words.attributedText = text
         self.time.text = flicksAge(notice.created)
         self.time.textColor = colors.gray
-        self.cover.isHidden = notice.cover.isEmpty
-        self.cover.set(notice.cover.isEmpty ? nil : FlicksController.url(notice.cover))
+        let cover = notice.order?.cover ?? notice.cover
+        self.cover.isHidden = cover.isEmpty
+        self.cover.set(cover.isEmpty ? nil : FlicksController.url(cover))
         self.backgroundColor = notice.seen ? .clear : flicksOrange.withAlphaComponent(0.1)
     }
 }

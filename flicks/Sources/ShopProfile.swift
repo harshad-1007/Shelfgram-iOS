@@ -166,6 +166,7 @@ func shopMessageSeller(_ product: ShopProduct, context: AccountContext, from con
             return
         }
         let text = NSAttributedString(string: "Hi! Is “\(product.name)” (\(product.price)) still available?")
+        FlicksController.get(context).countProduct(product, asked: true)
         context.sharedContext.navigateToChatController(NavigateToChatControllerParams(navigationController: navigationController, context: context, chatLocation: .peer(peer), updateTextInputState: ChatTextInputState(inputText: text)))
     }
     flicksFindPeer(product.user, context: context, found: open, toast: toast)

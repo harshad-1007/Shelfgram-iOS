@@ -25,6 +25,8 @@ struct FlicksIcon {
     static let star = FlicksIcon(path: "M 12 2.8 L 14.9 8.8 L 21.4 9.7 L 16.7 14.3 L 17.8 20.8 L 12 17.7 L 6.2 20.8 L 7.3 14.3 L 2.6 9.7 L 9.1 8.8 Z", filled: true)
     static let seal = FlicksIcon(path: "M 12 1.5 L 14.8 3.6 L 18.2 3.5 L 19.3 6.8 L 22.1 8.8 L 21 12 L 22.1 15.2 L 19.3 17.2 L 18.2 20.5 L 14.8 20.4 L 12 22.5 L 9.2 20.4 L 5.8 20.5 L 4.7 17.2 L 1.9 15.2 L 3 12 L 1.9 8.8 L 4.7 6.8 L 5.8 3.5 L 9.2 3.6 Z", filled: true)
     static let check = FlicksIcon(path: "M 7.4 12.3 L 10.7 15.4 L 16.6 9", filled: false)
+    static let premium = FlicksIcon(path: "M 5 3.5 L 13 3.5 C 14 3.5 14.5 4 14.5 5 L 14.5 13 C 14.5 14 14 14.5 13 14.5 L 5 14.5 C 4 14.5 3.5 14 3.5 13 L 3.5 5 C 3.5 4 4 3.5 5 3.5 Z M 17.8 9.5 L 19 9.5 C 20 9.5 20.5 10 20.5 11 L 20.5 19 C 20.5 20 20 20.5 19 20.5 L 11 20.5 C 10 20.5 9.5 20 9.5 19 L 9.5 17.8", filled: false)
+    static let promote = FlicksIcon(path: "M 4 17 L 9.5 11.5 L 13.5 15.5 L 20 8.5 M 14.8 7.5 L 20.5 7.5 L 20.5 13.2", filled: false)
     static let plus = FlicksIcon(path: "M 12 5 L 12 19 M 5 12 L 19 12", filled: false)
     static let close = FlicksIcon(path: "M 6 6 L 18 18 M 18 6 L 6 18", filled: false)
     static let back = FlicksIcon(path: "M 15 5 L 8 12 L 15 19", filled: false)
