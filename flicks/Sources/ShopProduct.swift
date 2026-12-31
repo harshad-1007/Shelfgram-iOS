@@ -7,7 +7,9 @@ import AccountContext
 final class ShopProductController: UIViewController, UIScrollViewDelegate {
     var message: (() -> Void)?
     var edit: (() -> Void)?
-    /// The product was hidden or shown again.
+    /// What people say about the seller.
+    var reviews: (() -> Void)?
+    /// The product was hidden, shown again, sold out or not.
     var changed: (() -> Void)?
     var removed: ((String) -> Void)?
 
@@ -19,7 +21,13 @@ final class ShopProductController: UIViewController, UIScrollViewDelegate {
     private let shade = UIView()
     private let card = UIView()
     private let scroll = UIScrollView()
-    private let photo = FlicksImageView()
+    private let pager = UIScrollView()
+    private var photos: [FlicksImageView] = []
+    private let place = flicksLabel(13.0, .semibold)
+    private let soldLabel = flicksLabel(13.0, .semibold)
+    private let rating = flicksLabel(13.0, color: ShopStyle.gray)
+    private let sellerButton = UIButton(type: .custom)
+    private let sold: FlicksButton
     private let close = FlicksButton.icon(.close, size: 22.0, label: "Close")
     private let name = flicksLabel(26.0, .semibold)
     private let price = flicksLabel(34.0, .semibold)
@@ -40,6 +48,7 @@ final class ShopProductController: UIViewController, UIScrollViewDelegate {
         self.avatar = FlicksAvatarView(context: context, side: 32.0)
         self.main = FlicksButton.text(product.user.me ? "Edit" : "Message seller", size: 16.0, color: ShopStyle.card, background: ShopStyle.button)
         self.other = FlicksButton.text(product.user.me ? "Delete" : "Report", size: 15.0, color: .white, background: UIColor(white: 1.0, alpha: 0.12))
+        self.sold = FlicksButton.text(product.sold ? "Back in stock" : "Mark as sold out", size: 15.0, color: .white, background: UIColor(white: 1.0, alpha: 0.12))
         self.hide = FlicksButton.text(product.hidden ? "Show" : "Hide", size: 15.0, color: .white, background: UIColor(white: 1.0, alpha: 0.12))
         super.init(nibName: nil, bundle: nil)
         self.modalPresentationStyle = .overFullScreen
@@ -72,17 +81,41 @@ final class ShopProductController: UIViewController, UIScrollViewDelegate {
         self.scroll.delegate = self
         self.card.addSubview(self.scroll)
 
-        self.photo.backgroundColor = ShopStyle.photo
-        self.photo.contentMode = .scaleAspectFill
-        self.photo.clipsToBounds = true
-        self.photo.layer.cornerRadius = 26.0
-        self.photo.layer.cornerCurve = .continuous
-        self.photo.set(FlicksController.url(self.product.photo))
+        self.pager.isPagingEnabled = true
+        self.pager.showsHorizontalScrollIndicator = false
+        self.pager.contentInsetAdjustmentBehavior = .never
+        self.pager.bounces = self.product.photos.count > 1
+        self.pager.layer.cornerRadius = 26.0
+        self.pager.layer.cornerCurve = .continuous
+        self.pager.clipsToBounds = true
+        self.pager.delegate = self
+        for path in self.product.photos {
+            let photo = FlicksImageView()
+            photo.backgroundColor = ShopStyle.photo
+            photo.contentMode = .scaleAspectFill
+            photo.clipsToBounds = true
+            photo.set(FlicksController.url(path))
+            self.pager.addSubview(photo)
+            self.photos.append(photo)
+        }
+        for (label, color) in [(self.place, UIColor(white: 0.0, alpha: 0.6)), (self.soldLabel, UIColor(red: 0.788, green: 0.227, blue: 0.031, alpha: 1.0))] {
+            label.textAlignment = .center
+            label.backgroundColor = color
+            label.layer.cornerRadius = 14.0
+            label.clipsToBounds = true
+        }
+        self.place.text = "1 / \(self.product.photos.count)"
+        self.place.isHidden = self.product.photos.count < 2
+        self.soldLabel.text = "Sold out"
+        self.soldLabel.isHidden = !self.product.sold
         self.name.numberOfLines = 0
         self.name.text = self.product.name
         self.price.numberOfLines = 0
         self.price.text = self.product.price
-        self.seller.text = self.product.user.name
+        flicksSetName(self.seller, self.product.user)
+        self.rating.text = self.product.user.ratingText + "  ›"
+        self.sellerButton.accessibilityLabel = self.product.user.name + ", " + self.product.user.ratingText
+        self.sellerButton.addTarget(self, action: #selector(self.sellerPressed), for: .touchUpInside)
         self.avatar.set(self.product.user)
         self.details.backgroundColor = .clear
         self.details.textColor = UIColor(white: 1.0, alpha: 0.88)
@@ -93,8 +126,14 @@ final class ShopProductController: UIViewController, UIScrollViewDelegate {
         self.details.textContainerInset = .zero
         self.details.textContainer.lineFragmentPadding = 0.0
         self.details.text = self.product.details
-        for view in [self.photo, self.name, self.price, self.avatar, self.seller, self.details] as [UIView] {
+        for view in [self.pager, self.place, self.name, self.price, self.soldLabel, self.avatar, self.seller, self.rating, self.sellerButton, self.details, self.sold] as [UIView] {
             self.scroll.addSubview(view)
+        }
+
+        self.sold.layer.cornerRadius = 23.0
+        self.sold.isHidden = !self.product.user.me
+        self.sold.action = { [weak self] in
+            self?.soldPressed()
         }
 
         self.close.backgroundColor = ShopStyle.card
@@ -140,19 +179,31 @@ final class ShopProductController: UIViewController, UIScrollViewDelegate {
         let left: CGFloat = 20.0
         let textWidth = width - left * 2.0
         let photoHeight = min(width - edge * 2.0, floor(available * 0.5))
-        self.photo.frame = CGRect(x: edge, y: edge, width: width - edge * 2.0, height: photoHeight)
+        let photoWidth = width - edge * 2.0
+        if self.pager.frame.width != photoWidth || self.pager.frame.height != photoHeight {
+            self.pager.frame = CGRect(x: edge, y: edge, width: photoWidth, height: photoHeight)
+            for (index, photo) in self.photos.enumerated() {
+                photo.frame = CGRect(x: photoWidth * CGFloat(index), y: 0.0, width: photoWidth, height: photoHeight)
+            }
+            self.pager.contentSize = CGSize(width: photoWidth * CGFloat(self.photos.count), height: photoHeight)
+        }
+        self.place.frame = CGRect(x: floor((width - 60.0) / 2.0), y: edge + photoHeight - 40.0, width: 60.0, height: 28.0)
         self.close.bounds = CGRect(x: 0.0, y: 0.0, width: 40.0, height: 40.0)
         self.close.center = CGPoint(x: width - edge - 28.0, y: edge + 28.0)
 
-        var y = self.photo.frame.maxY + 16.0
+        var y = self.pager.frame.maxY + 16.0
         let nameHeight = ceil(self.name.sizeThatFits(CGSize(width: textWidth, height: 10000.0)).height)
         self.name.frame = CGRect(x: left, y: y, width: textWidth, height: nameHeight)
         y += nameHeight + 6.0
-        let priceHeight = ceil(self.price.sizeThatFits(CGSize(width: textWidth, height: 10000.0)).height)
-        self.price.frame = CGRect(x: left, y: y, width: textWidth, height: priceHeight)
+        let priceWidth = textWidth - (self.product.sold ? 92.0 : 0.0)
+        let priceHeight = ceil(self.price.sizeThatFits(CGSize(width: priceWidth, height: 10000.0)).height)
+        self.price.frame = CGRect(x: left, y: y, width: priceWidth, height: priceHeight)
+        self.soldLabel.frame = CGRect(x: left + textWidth - 82.0, y: y + floor((priceHeight - 28.0) / 2.0), width: 82.0, height: 28.0)
         y += priceHeight + 12.0
         self.avatar.frame = CGRect(x: left, y: y, width: 32.0, height: 32.0)
-        self.seller.frame = CGRect(x: left + 42.0, y: y, width: max(0.0, textWidth - 42.0), height: 32.0)
+        self.seller.frame = CGRect(x: left + 42.0, y: y - 3.0, width: max(0.0, textWidth - 42.0), height: 20.0)
+        self.rating.frame = CGRect(x: left + 42.0, y: y + 17.0, width: max(0.0, textWidth - 42.0), height: 18.0)
+        self.sellerButton.frame = CGRect(x: left, y: y - 7.0, width: textWidth, height: 46.0)
         y += 32.0 + 16.0
         if !self.product.details.isEmpty {
             let detailsHeight = ceil(self.details.sizeThatFits(CGSize(width: textWidth, height: 100000.0)).height)
@@ -160,6 +211,11 @@ final class ShopProductController: UIViewController, UIScrollViewDelegate {
             y += detailsHeight + 16.0
         } else {
             self.details.frame = CGRect()
+        }
+        if self.product.user.me {
+            self.sold.bounds = CGRect(x: 0.0, y: 0.0, width: textWidth + 8.0, height: 46.0)
+            self.sold.center = CGPoint(x: width / 2.0, y: y + 23.0)
+            y += 46.0 + 16.0
         }
 
         let footer: CGFloat = 50.0 + 16.0 + 14.0
@@ -238,9 +294,45 @@ final class ShopProductController: UIViewController, UIScrollViewDelegate {
     }
 
     func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
-        if scrollView.contentOffset.y < -60.0 {
+        if scrollView === self.scroll && scrollView.contentOffset.y < -60.0 {
             self.closeCard(nil)
         }
+    }
+
+    func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        if scrollView === self.pager && scrollView.bounds.width > 0.0 {
+            let index = Int((scrollView.contentOffset.x / scrollView.bounds.width).rounded())
+            self.place.text = "\(max(0, min(self.photos.count - 1, index)) + 1) / \(self.photos.count)"
+        }
+    }
+
+    @objc private func sellerPressed() {
+        self.closeCard(self.reviews)
+    }
+
+    private func soldPressed() {
+        let sold = !self.product.sold
+        self.sold.isEnabled = false
+        self.flicksController.setProductSold(self.product.id, sold, completion: { [weak self, product = self.product, changed = self.changed] error in
+            if error == nil {
+                product.sold = sold
+                changed?()
+            }
+            guard let self, !self.closing else {
+                return
+            }
+            self.sold.isEnabled = true
+            let text: String
+            if let error {
+                text = FlicksController.errorText(error)
+            } else {
+                self.sold.setTitle(sold ? "Back in stock" : "Mark as sold out", for: .normal)
+                self.soldLabel.isHidden = !sold
+                self.view.setNeedsLayout()
+                text = sold ? "Marked as sold out" : "Back in stock"
+            }
+            flicksToast(text, in: self.view, bottom: self.view.safeAreaInsets.bottom)
+        })
     }
 
     private func otherPressed() {

@@ -45,6 +45,8 @@ public final class FlicksScreen: ViewController, UICollectionViewDataSource, UIC
     private let messageServer = FlicksButton.text("Server address", size: 14.0, color: UIColor(white: 1.0, alpha: 0.7))
     private let tabButtons = [FlicksButton.text("For You", size: 17.0), FlicksButton.text("Following", size: 17.0)]
     private let camera = FlicksButton.icon(.camera, size: 26.0, label: "New Flick")
+    private let bell = FlicksButton.icon(.bell, size: 26.0, label: "Activity")
+    private let bellCount = flicksLabel(11.0, .bold)
     private let back = FlicksButton.icon(.back, size: 26.0, label: "Back")
     private let uploadBar = UIView()
     private let uploadText = flicksLabel(14.0)
@@ -99,6 +101,14 @@ public final class FlicksScreen: ViewController, UICollectionViewDataSource, UIC
             self.feeds[0].position = max(0, min(position, flicks.count - 1))
             self.feeds[0].more = false
             self.feeds[0].loaded = true
+        }
+        if self.isTab {
+            // here and not when the page is shown: the number on the tab is there before
+            self.observers.append(NotificationCenter.default.addObserver(forName: FlicksController.noticesChanged, object: self.flicksController, queue: .main, using: { [weak self] _ in
+                self?.updateBell()
+            }))
+            self.flicksController.watchNotices()
+            self.updateBell()
         }
         self.scrollToTop = { [weak self] in
             self?.goToTop()
@@ -184,6 +194,20 @@ public final class FlicksScreen: ViewController, UICollectionViewDataSource, UIC
             }
             self.camera.addShadow()
             self.root.addSubview(self.camera)
+            self.bell.action = { [weak self] in
+                if let self {
+                    self.push(FlicksNoticesScreen(context: self.context))
+                }
+            }
+            self.bell.addShadow()
+            self.root.addSubview(self.bell)
+            self.bellCount.textAlignment = .center
+            self.bellCount.backgroundColor = UIColor(red: 0.851, green: 0.22, blue: 0.043, alpha: 1.0)
+            self.bellCount.layer.cornerRadius = 9.0
+            self.bellCount.clipsToBounds = true
+            self.bellCount.isUserInteractionEnabled = false
+            self.root.addSubview(self.bellCount)
+            self.updateBell()
 
             self.uploadBar.backgroundColor = UIColor(white: 0.11, alpha: 0.85)
             self.uploadBar.layer.cornerRadius = 16.0
@@ -269,6 +293,8 @@ public final class FlicksScreen: ViewController, UICollectionViewDataSource, UIC
         }
         self.camera.frame = CGRect(x: size.width - 56.0, y: top, width: 52.0, height: 48.0)
         self.back.frame = CGRect(x: 4.0, y: top, width: 52.0, height: 48.0)
+        self.bell.frame = CGRect(x: 4.0, y: top, width: 52.0, height: 48.0)
+        self.bellCount.frame = CGRect(x: 32.0, y: top + 4.0, width: max(18.0, ceil(self.bellCount.sizeThatFits(CGSize(width: 60.0, height: 18.0)).width) + 9.0), height: 18.0)
 
         let messageWidth = min(420.0, size.width - 72.0)
         let textHeight = ceil(self.messageText.sizeThatFits(CGSize(width: messageWidth, height: 300.0)).height)
@@ -285,6 +311,16 @@ public final class FlicksScreen: ViewController, UICollectionViewDataSource, UIC
         self.uploadAction.frame = CGRect(x: barWidth - actionWidth, y: 0.0, width: actionWidth, height: 44.0)
         self.uploadText.frame = CGRect(x: 14.0, y: 0.0, width: max(0.0, barWidth - 28.0 - actionWidth), height: 44.0)
         self.layoutUploadProgress()
+    }
+
+    private func updateBell() {
+        let count = self.flicksController.unread
+        let text = count > 99 ? "99+" : "\(count)"
+        self.tabBarItem.badgeValue = count > 0 ? text : nil
+        self.bellCount.text = text
+        self.bellCount.isHidden = count == 0
+        self.bell.accessibilityLabel = count > 0 ? "Activity, \(count) new" : "Activity"
+        self.root.setNeedsLayout()
     }
 
     private func layoutUploadProgress() {
@@ -312,6 +348,9 @@ public final class FlicksScreen: ViewController, UICollectionViewDataSource, UIC
     }
 
     private func shownOrSelected() {
+        if self.isTab && self.appeared && self.isSelected {
+            self.flicksController.watchNotices()
+        }
         if self.isNodeLoaded && self.appeared && self.isSelected {
             self.setPortrait(true)
             if !self.feed.loaded {
@@ -799,12 +838,13 @@ public final class FlicksScreen: ViewController, UICollectionViewDataSource, UIC
     }
 
     func flickFollow(_ cell: FlicksCell) {
-        guard let user = cell.flick?.user else {
+        guard let flick = cell.flick else {
             return
         }
+        let user = flick.user
         let on = !user.following
         self.setFollowing(user.id, on)
-        self.flicksController.setFollowing(user.id, on, completion: { [weak self] error in
+        self.flicksController.setFollowing(user.id, on, flick: flick.id, completion: { [weak self] error in
             guard let self else {
                 return
             }
@@ -906,6 +946,9 @@ public final class FlicksScreen: ViewController, UICollectionViewDataSource, UIC
             self?.toast("Link copied")
         }))
         if flick.user.me {
+            sheet.addAction(UIAlertAction(title: "Statistics", style: .default, handler: { [weak self] _ in
+                self?.openStats(flick)
+            }))
             sheet.addAction(UIAlertAction(title: "Delete", style: .destructive, handler: { [weak self] _ in
                 self?.show(flicksConfirm(title: "Delete Flick?", text: "It will be gone for everyone, with its likes and comments.", button: "Delete", action: {
                     self?.change("DELETE", "/v1/reels/\(flick.id)", removeFlick: flick.id, removeUser: nil, text: nil)
@@ -924,6 +967,19 @@ public final class FlicksScreen: ViewController, UICollectionViewDataSource, UIC
         sheet.addAction(UIAlertAction(title: "Cancel", style: .cancel, handler: nil))
         sheet.popoverPresentationController?.sourceView = source
         self.show(sheet)
+    }
+
+    private func openStats(_ flick: Flick) {
+        self.flicksController.loadStats(flick: flick.id, completion: { [weak self] stats, error in
+            guard let self else {
+                return
+            }
+            if let stats {
+                self.push(FlickStatsScreen(context: self.context, flick: flick, stats: stats))
+            } else {
+                self.toast(FlicksController.errorText(error))
+            }
+        })
     }
 
     private func report(_ flick: Flick, source: UIView) {

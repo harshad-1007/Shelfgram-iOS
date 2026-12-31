@@ -8,7 +8,9 @@ final class ShopProduct {
     let name: String
     let price: String
     let details: String
-    let photo: String
+    /// All of them, the first one is on the card.
+    let photos: [String]
+    var sold: Bool
     /// Only its owner still sees it.
     var hidden: Bool
     let user: FlickAuthor
@@ -19,9 +21,17 @@ final class ShopProduct {
         self.name = json["name"] as? String ?? ""
         self.price = json["price"] as? String ?? ""
         self.details = json["description"] as? String ?? ""
-        self.photo = json["photo"] as? String ?? ""
+        let first = json["photo"] as? String ?? ""
+        let photos = json["photos"] as? [String] ?? []
+        self.photos = photos.isEmpty ? [first] : photos
+        self.sold = (json["sold"] as? NSNumber)?.boolValue ?? false
         self.hidden = (json["hidden"] as? NSNumber)?.boolValue ?? false
         self.user = FlickAuthor(json["user"] as? [String: Any] ?? [:])
+    }
+
+    /// The first photo.
+    var photo: String {
+        return self.photos.first ?? ""
     }
 
     /// The small line under the name.
@@ -72,7 +82,6 @@ final class ShopCardView: UIView {
         self.bagIcon.contentMode = .center
         self.bagIcon.tintColor = ShopStyle.card
         self.bag.addSubview(self.bagIcon)
-        self.badge.text = "Hidden"
         self.badge.textAlignment = .center
         self.badge.backgroundColor = ShopStyle.card
         self.badge.layer.cornerRadius = 12.0
@@ -92,9 +101,13 @@ final class ShopCardView: UIView {
         self.name.text = product.name
         self.subtitle.text = product.subtitle
         self.price.text = product.price
-        self.badge.isHidden = !product.hidden
+        self.badge.text = product.hidden ? "Hidden" : "Sold out"
+        self.badge.isHidden = !product.hidden && !product.sold
         for view in [self.photo, self.name, self.subtitle, self.price, self.bag] as [UIView] {
             view.alpha = product.hidden ? 0.45 : 1.0
+        }
+        if product.sold && !product.hidden {
+            self.photo.alpha = 0.5
         }
         self.setNeedsLayout()
     }
@@ -116,7 +129,7 @@ final class ShopCardView: UIView {
         self.photo.frame = CGRect(x: edge, y: edge, width: size.width - edge * 2.0, height: floor(256.0 * scale))
         self.photo.layer.cornerRadius = 34.0 * scale - edge
 
-        self.badge.frame = CGRect(x: self.photo.frame.minX + 8.0, y: self.photo.frame.minY + 8.0, width: 62.0, height: 24.0)
+        self.badge.frame = CGRect(x: self.photo.frame.minX + 8.0, y: self.photo.frame.minY + 8.0, width: 70.0, height: 24.0)
 
         let left = 17.0 * scale
         self.name.font = UIFont.systemFont(ofSize: max(14.0, 25.0 * scale), weight: .medium)

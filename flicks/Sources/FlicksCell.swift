@@ -305,7 +305,7 @@ final class FlicksCell: UICollectionViewCell, UIGestureRecognizerDelegate {
         }
         self.avatar?.set(flick.user)
         self.avatar?.accessibilityLabel = flick.user.name
-        self.name.text = flick.user.name
+        flicksSetName(self.name, flick.user)
         self.caption.text = flick.caption
         self.update()
     }

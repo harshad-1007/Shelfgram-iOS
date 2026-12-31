@@ -8,6 +8,9 @@ public struct FlicksProfileNumbers: Equatable {
     public let followers: Int?
     public let following: Int?
     public let products: Int?
+    /// The row about a seller: what it says, and the rating; nil for those who sell nothing.
+    public let trust: String
+    public let rating: String?
 }
 
 /// Flicks, followers and following side by side, for the profile page of Telegram.
@@ -89,6 +92,8 @@ public enum FlicksRowIcon {
     case flicks
     case saved
     case shop
+    case stats
+    case reviews
 
     public func image() -> UIImage {
         let icon: FlicksIcon
@@ -99,6 +104,10 @@ public enum FlicksRowIcon {
             icon = .save
         case .shop:
             icon = .bag
+        case .stats:
+            icon = .stats
+        case .reviews:
+            icon = .star
         }
         let size = CGSize(width: 30.0, height: 30.0)
         return UIGraphicsImageRenderer(size: size).image { _ in

@@ -140,7 +140,20 @@ def flicks(edit):
                 items[.flicks]!.append(PeerInfoScreenDisclosureItem(id: 11001, label: productCount > 0 ? .text("\\(productCount)") : .none, text: "My Shop", icon: FlicksRowIcon.shop.image(), action: {
                     interaction.getController()?.push(flicksShopScreen(context: context, userId: flicksUserId, name: flicksName))
                 }))
+                items[.flicks]!.append(PeerInfoScreenDisclosureItem(id: 11003, text: "Creator Stats", icon: FlicksRowIcon.stats.image(), action: {
+                    interaction.getController()?.push(flicksStatsScreen(context: context))
+                }))
+                if let flicksRating = flicksNumbers.rating {
+                    items[.flicks]!.append(PeerInfoScreenDisclosureItem(id: 11004, label: .text(flicksRating), text: flicksNumbers.trust, icon: FlicksRowIcon.reviews.image(), action: {
+                        interaction.getController()?.push(flicksReviewsScreen(context: context, userId: flicksUserId))
+                    }))
+                }
             } else if FlicksController.get(context).hasShownProducts(userId: flicksUserId) {
+                if let flicksRating = flicksNumbers.rating {
+                    items[.flicks]!.append(PeerInfoScreenDisclosureItem(id: 11004, label: .text(flicksRating), text: flicksNumbers.trust, icon: FlicksRowIcon.reviews.image(), action: {
+                        interaction.getController()?.push(flicksReviewsScreen(context: context, userId: flicksUserId))
+                    }))
+                }
                 items[.products]!.append(PeerInfoScreenProductsItem(id: 11002, userId: flicksUserId, interaction: interaction, openAll: {
                     interaction.getController()?.push(flicksShopScreen(context: context, userId: flicksUserId, name: flicksName))
                 }))
@@ -161,6 +174,9 @@ def flicks(edit):
         }))
         items[.myProfile]!.append(PeerInfoScreenDisclosureItem(id: 11002, text: "My Shop", icon: FlicksRowIcon.shop.image(), action: {
             interaction.getController()?.push(flicksShopScreen(context: context, userId: flicksUserId, name: nil))
+        }))
+        items[.myProfile]!.append(PeerInfoScreenDisclosureItem(id: 11003, text: "Creator Stats", icon: FlicksRowIcon.stats.image(), action: {
+            interaction.getController()?.push(flicksStatsScreen(context: context))
         }))
 '''))
 

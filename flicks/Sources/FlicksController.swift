@@ -5,7 +5,7 @@ import SwiftSignalKit
 import TelegramCore
 import AccountContext
 
-private func integer(_ value: Any?) -> Int64 {
+func flicksInteger(_ value: Any?) -> Int64 {
     if let value = value as? NSNumber {
         return value.int64Value
     }
@@ -15,7 +15,7 @@ private func integer(_ value: Any?) -> Int64 {
     return 0
 }
 
-private func boolean(_ value: Any?) -> Bool {
+func flicksBoolean(_ value: Any?) -> Bool {
     return (value as? NSNumber)?.boolValue ?? false
 }
 
@@ -33,20 +33,32 @@ final class FlickAuthor {
     let likes: Int
     let flicks: Int
     let products: Int
+    /// A seller whom the owner of the server has checked.
+    let verified: Bool
+    let reviews: Int
+    let rating: Double
 
     init(_ json: [String: Any]) {
-        self.id = integer(json["id"])
+        self.id = flicksInteger(json["id"])
         self.name = json["name"] as? String ?? ""
         self.username = json["username"] as? String ?? ""
         self.photo = json["photo"] as? String ?? ""
-        self.me = boolean(json["me"])
-        self.following = boolean(json["following"])
-        self.blocked = boolean(json["blocked"])
-        self.followers = Int(integer(json["followers"]))
-        self.followings = Int(integer(json["followings"]))
-        self.likes = Int(integer(json["likes"]))
-        self.flicks = Int(integer(json["reels"]))
-        self.products = Int(integer(json["products"]))
+        self.me = flicksBoolean(json["me"])
+        self.following = flicksBoolean(json["following"])
+        self.blocked = flicksBoolean(json["blocked"])
+        self.followers = Int(flicksInteger(json["followers"]))
+        self.followings = Int(flicksInteger(json["followings"]))
+        self.likes = Int(flicksInteger(json["likes"]))
+        self.flicks = Int(flicksInteger(json["reels"]))
+        self.products = Int(flicksInteger(json["products"]))
+        self.verified = flicksBoolean(json["verified"])
+        self.reviews = Int(flicksInteger(json["reviews"]))
+        self.rating = (json["rating"] as? NSNumber)?.doubleValue ?? 0.0
+    }
+
+    /// "★ 4.8 (12)"
+    var ratingText: String {
+        return self.reviews == 0 ? "No reviews yet" : "★ \(self.rating) (\(flicksNumber(self.reviews)))"
     }
 }
 
@@ -69,25 +81,28 @@ public final class Flick {
     var liked: Bool
     var saved: Bool
     let user: FlickAuthor
+    /// Only in the author's own list of numbers.
+    let stats: FlickStats?
 
     init(_ json: [String: Any]) {
         self.id = json["id"] as? String ?? ""
         self.caption = json["caption"] as? String ?? ""
         self.status = json["status"] as? String ?? ""
         self.error = json["error"] as? String ?? ""
-        self.size = CGSize(width: CGFloat(integer(json["w"])), height: CGFloat(integer(json["h"])))
-        self.milliseconds = integer(json["ms"])
-        self.created = integer(json["created"])
+        self.size = CGSize(width: CGFloat(flicksInteger(json["w"])), height: CGFloat(flicksInteger(json["h"])))
+        self.milliseconds = flicksInteger(json["ms"])
+        self.created = flicksInteger(json["created"])
         self.video = json["video"] as? String ?? ""
         self.videoLow = json["video_low"] as? String ?? ""
         self.cover = json["cover"] as? String ?? ""
         self.link = json["link"] as? String ?? ""
-        self.likes = Int(integer(json["likes"]))
-        self.comments = Int(integer(json["comments"]))
-        self.views = Int(integer(json["views"]))
-        self.liked = boolean(json["liked"])
-        self.saved = boolean(json["saved"])
+        self.likes = Int(flicksInteger(json["likes"]))
+        self.comments = Int(flicksInteger(json["comments"]))
+        self.views = Int(flicksInteger(json["views"]))
+        self.liked = flicksBoolean(json["liked"])
+        self.saved = flicksBoolean(json["saved"])
         self.user = FlickAuthor(json["user"] as? [String: Any] ?? [:])
+        self.stats = (json["stats"] as? [String: Any]).flatMap { FlickStats($0) }
     }
 }
 
@@ -98,9 +113,9 @@ final class FlickComment {
     let user: FlickAuthor
 
     init(_ json: [String: Any]) {
-        self.id = integer(json["id"])
+        self.id = flicksInteger(json["id"])
         self.text = json["text"] as? String ?? ""
-        self.created = integer(json["created"])
+        self.created = flicksInteger(json["created"])
         self.user = FlickAuthor(json["user"] as? [String: Any] ?? [:])
     }
 }
@@ -136,6 +151,8 @@ public final class FlicksController {
     static let flicksChanged = Notification.Name("ShelfgramFlicksChanged")
     /// The numbers of somebody's profile are new.
     static let peopleChanged = Notification.Name("ShelfgramFlicksPeopleChanged")
+    /// `unread` is new.
+    static let noticesChanged = Notification.Name("ShelfgramFlicksNoticesChanged")
     static let maximumDuration: Double = 179.0
     static let maximumSize: Int64 = 300 * 1024 * 1024
 
@@ -174,6 +191,9 @@ public final class FlicksController {
     private var knownAsked: [Int64: Double] = [:]
     private var shown: [Int64: [ShopProduct]] = [:]
     private var ready = Set<Int64>()
+    /// Likes, comments, followers and reviews that have not been looked at.
+    private(set) var unread = 0
+    private var noticeTimer: Timer?
 
     private init(context: AccountContext, userId: Int64) {
         self.context = context
@@ -254,6 +274,8 @@ public final class FlicksController {
             return "This photo can't be used."
         case "too_many":
             return "Your shop is full."
+        case "no_review":
+            return "You can't review this seller."
         case "interrupted":
             return "Stopped because the app was left. Try again."
         case "not_video", "bad_video", "too_short":
@@ -393,7 +415,7 @@ public final class FlicksController {
                 return
             }
             let list = json["reels"] as? [[String: Any]] ?? []
-            completion(list.map { Flick($0) }, boolean(json["more"]), "")
+            completion(list.map { Flick($0) }, flicksBoolean(json["more"]), "")
         })
     }
 
@@ -421,7 +443,7 @@ public final class FlicksController {
             if let self, author != nil || error == "not_found" {
                 let before = self.known[id]
                 self.known[id] = author
-                if before?.followers != author?.followers || before?.followings != author?.followings || before?.flicks != author?.flicks || before?.products != author?.products {
+                if before?.followers != author?.followers || before?.followings != author?.followings || before?.flicks != author?.flicks || before?.products != author?.products || before?.verified != author?.verified || before?.reviews != author?.reviews || before?.rating != author?.rating {
                     NotificationCenter.default.post(name: FlicksController.peopleChanged, object: self)
                 }
             }
@@ -437,7 +459,7 @@ public final class FlicksController {
                 return
             }
             let list = json["users"] as? [[String: Any]] ?? []
-            completion(list.map { FlickAuthor($0) }, boolean(json["more"]), "")
+            completion(list.map { FlickAuthor($0) }, flicksBoolean(json["more"]), "")
         })
     }
 
@@ -448,7 +470,7 @@ public final class FlicksController {
                 return
             }
             let list = json["comments"] as? [[String: Any]] ?? []
-            completion(list.map { FlickComment($0) }, boolean(json["more"]), "")
+            completion(list.map { FlickComment($0) }, flicksBoolean(json["more"]), "")
         })
     }
 
@@ -471,8 +493,13 @@ public final class FlicksController {
         NotificationCenter.default.post(name: FlicksController.flicksChanged, object: self, userInfo: info)
     }
 
-    func setFollowing(_ userId: Int64, _ on: Bool, completion: @escaping (String?) -> Void) {
-        self.request(on ? "POST" : "DELETE", "/v1/users/\(userId)/follow", completion: { [weak self] json, error in
+    /// `flick` is the one that made the person follow: its author sees how many it brought.
+    func setFollowing(_ userId: Int64, _ on: Bool, flick: String? = nil, completion: @escaping (String?) -> Void) {
+        var body: [String: Any]?
+        if on, let flick {
+            body = ["reel": flick]
+        }
+        self.request(on ? "POST" : "DELETE", "/v1/users/\(userId)/follow", body, completion: { [weak self] json, error in
             if json != nil {
                 self?.tell(["user": userId, "following": on])
                 self?.refreshMe()
@@ -491,16 +518,16 @@ public final class FlicksController {
                 return
             }
             let list = json["products"] as? [[String: Any]] ?? []
-            completion(list.map { ShopProduct($0) }, boolean(json["more"]), "")
+            completion(list.map { ShopProduct($0) }, flicksBoolean(json["more"]), "")
         })
     }
 
-    /// Adds a product, or changes the one with `id`. `photo` is JPEG; without one the old photo stays.
-    func saveProduct(id: String?, name: String, price: String, details: String, photo: Data?, completion: @escaping (ShopProduct?, String) -> Void) {
-        let save: (String?) -> Void = { [weak self] photoId in
+    /// Adds a product, or changes the one with `id`. `photos` in their order; without them the old ones stay.
+    func saveProduct(id: String?, name: String, price: String, details: String, photos: [ShopPhoto]?, completion: @escaping (ShopProduct?, String) -> Void) {
+        let save: ([String]?) -> Void = { [weak self] names in
             var body: [String: Any] = ["name": name, "price": price, "description": details]
-            if let photoId {
-                body["photo"] = photoId
+            if let names {
+                body["photos"] = names
             }
             self?.request("POST", "/v1/products" + (id.flatMap { "/" + $0 } ?? ""), body, completion: { json, error in
                 if json != nil {
@@ -509,32 +536,55 @@ public final class FlicksController {
                 completion(json.flatMap { ShopProduct($0) }, error ?? "")
             })
         }
-        guard let photo else {
+        guard let photos else {
             save(nil)
             return
         }
-        // a small question first, so that the token is good when the photo goes out
-        self.request("GET", "/v1/saved?offset=0", completion: { [weak self] json, error in
-            guard json != nil, let token = self?.token, let url = URL(string: FlicksController.server + "/v1/products/photo") else {
+        // a small question first, so that the token is good when the photos go out
+        self.request("GET", "/v1/notices/unread", completion: { [weak self] json, error in
+            guard let self, json != nil else {
                 completion(nil, error ?? "server")
                 return
             }
-            var request = URLRequest(url: url)
-            request.httpMethod = "POST"
-            request.timeoutInterval = 60.0
-            request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
-            request.setValue("image/jpeg", forHTTPHeaderField: "Content-Type")
-            FlicksController.session.uploadTask(with: request, from: photo, completionHandler: { data, response, _ in
-                let answer = FlicksController.read(data, response)
-                DispatchQueue.main.async {
-                    if let photoId = answer.0?["photo"] as? String {
-                        save(photoId)
-                    } else {
-                        completion(nil, answer.2 ?? "server")
-                    }
+            self.sendPhotos(photos, names: [], completion: { names, error in
+                if let names {
+                    save(names)
+                } else {
+                    completion(nil, error)
                 }
-            }).resume()
+            })
         })
+    }
+
+    /// One after another; those the product has already are only named.
+    private func sendPhotos(_ photos: [ShopPhoto], names: [String], completion: @escaping ([String]?, String) -> Void) {
+        guard names.count < photos.count else {
+            completion(names, "")
+            return
+        }
+        guard let data = photos[names.count].data else {
+            self.sendPhotos(photos, names: names + [photos[names.count].path], completion: completion)
+            return
+        }
+        guard let token = self.token, let url = URL(string: FlicksController.server + "/v1/products/photo") else {
+            completion(nil, "server")
+            return
+        }
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.timeoutInterval = 60.0
+        request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
+        request.setValue("image/jpeg", forHTTPHeaderField: "Content-Type")
+        FlicksController.session.uploadTask(with: request, from: data, completionHandler: { [weak self] data, response, _ in
+            let answer = FlicksController.read(data, response)
+            DispatchQueue.main.async {
+                if let self, let name = answer.0?["photo"] as? String {
+                    self.sendPhotos(photos, names: names + [name], completion: completion)
+                } else {
+                    completion(nil, answer.2 ?? "server")
+                }
+            }
+        }).resume()
     }
 
     func deleteProduct(_ id: String, completion: @escaping (String?) -> Void) {
@@ -550,6 +600,105 @@ public final class FlicksController {
     func setProductHidden(_ id: String, _ hidden: Bool, completion: @escaping (String?) -> Void) {
         self.request("POST", "/v1/products/\(id)/hide", ["hidden": hidden], completion: { json, error in
             completion(json == nil ? error ?? "server" : nil)
+        })
+    }
+
+    func setProductSold(_ id: String, _ sold: Bool, completion: @escaping (String?) -> Void) {
+        self.request("POST", "/v1/products/\(id)/sold", ["sold": sold], completion: { json, error in
+            completion(json == nil ? error ?? "server" : nil)
+        })
+    }
+
+    // MARK: reviews of sellers
+
+    func loadReviews(_ userId: Int64, before: Int64?, completion: @escaping (ShopReviews?, String) -> Void) {
+        self.request("GET", "/v1/users/\(userId)/reviews" + (before.flatMap { "?before=\($0)" } ?? ""), completion: { json, error in
+            completion(json.flatMap { ShopReviews($0) }, error ?? "server")
+        })
+    }
+
+    /// Without stars one's own review is taken back.
+    func review(_ userId: Int64, stars: Int?, text: String, completion: @escaping (String?) -> Void) {
+        var body: [String: Any]?
+        if let stars {
+            body = ["stars": stars, "text": text]
+        }
+        self.request(stars == nil ? "DELETE" : "POST", "/v1/users/\(userId)/review", body, completion: { [weak self] json, error in
+            if json != nil {
+                self?.loadUser(userId, completion: { _, _ in })
+            }
+            completion(json == nil ? error ?? "server" : nil)
+        })
+    }
+
+    // MARK: the numbers of a creator
+
+    func loadStats(days: Int, completion: @escaping (FlickStats?, String) -> Void) {
+        let zone = TimeZone.current.secondsFromGMT() / 60
+        self.request("GET", "/v1/stats?days=\(days)&zone=\(zone)", completion: { json, error in
+            completion(json.flatMap { FlickStats($0) }, error ?? "server")
+        })
+    }
+
+    func loadStats(flick: String, completion: @escaping (FlickStats?, String) -> Void) {
+        self.request("GET", "/v1/reels/\(flick)/stats", completion: { json, error in
+            completion(json.flatMap { FlickStats($0) }, error ?? "server")
+        })
+    }
+
+    func loadFlicksWithStats(before: Int64?, completion: @escaping ([Flick]?, Bool, String) -> Void) {
+        self.requestFlicks("GET", "/v1/stats/reels" + (before.flatMap { "?before=\($0)" } ?? ""), completion: completion)
+    }
+
+    // MARK: who liked, commented, followed or reviewed
+
+    /// Asked for while the app is open; to wake a closed app the server would need Apple's push service.
+    func watchNotices() {
+        if self.noticeTimer == nil {
+            let timer = Timer(timeInterval: 45.0, repeats: true, block: { [weak self] _ in
+                self?.checkNotices()
+            })
+            RunLoop.main.add(timer, forMode: .common)
+            self.noticeTimer = timer
+        }
+        self.checkNotices()
+    }
+
+    private func checkNotices() {
+        guard UIApplication.shared.applicationState == .active, UserDefaults.standard.bool(forKey: "shelfgram_flicks_used_\(self.userId)") else {
+            return
+        }
+        self.request("GET", "/v1/notices/unread", completion: { [weak self] json, _ in
+            if let json {
+                self?.setUnread(Int(flicksInteger(json["unread"])))
+            }
+        })
+    }
+
+    private func setUnread(_ count: Int) {
+        if self.unread != count {
+            self.unread = count
+            NotificationCenter.default.post(name: FlicksController.noticesChanged, object: self)
+        }
+    }
+
+    func loadNotices(before: Int64?, completion: @escaping ([FlickNotice]?, Bool, String) -> Void) {
+        self.request("GET", "/v1/notices" + (before.flatMap { "?before=\($0)" } ?? ""), completion: { json, error in
+            guard let json else {
+                completion(nil, false, error ?? "server")
+                return
+            }
+            let list = json["notices"] as? [[String: Any]] ?? []
+            completion(list.map { FlickNotice($0) }, flicksBoolean(json["more"]), "")
+        })
+    }
+
+    /// All up to this one have been looked at.
+    func noticesSeen(_ last: Int64) {
+        self.request("POST", "/v1/notices/seen", ["last": last], completion: { [weak self] json, _ in
+            if let json {
+                self?.setUnread(Int(flicksInteger(json["unread"])))
+            }
         })
     }
 
@@ -601,9 +750,9 @@ public final class FlicksController {
             })
         }
         if let author = self.known[userId], isMe || self.ready.contains(userId) {
-            return FlicksProfileNumbers(flicks: author.flicks, followers: author.followers, following: author.followings, products: author.products)
+            return FlicksProfileNumbers(flicks: author.flicks, followers: author.followers, following: author.followings, products: author.products, trust: author.verified ? "Verified seller" : "Reviews", rating: author.products > 0 || author.reviews > 0 ? author.ratingText : nil)
         }
-        return isMe ? FlicksProfileNumbers(flicks: nil, followers: nil, following: nil, products: nil) : nil
+        return isMe ? FlicksProfileNumbers(flicks: nil, followers: nil, following: nil, products: nil, trust: "Reviews", rating: nil) : nil
     }
 
     /// What somebody else's profile shows of their shop.

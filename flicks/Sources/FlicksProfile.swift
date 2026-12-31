@@ -98,6 +98,16 @@ public func flicksPeopleScreen(context: AccountContext, userId: Int64, followers
     return FlicksPeopleScreen(context: context, userId: userId, followers: followers)
 }
 
+/// What people say about a seller.
+public func flicksReviewsScreen(context: AccountContext, userId: Int64) -> ViewController {
+    return ShopReviewsScreen(context: context, userId: userId)
+}
+
+/// A creator's own numbers.
+public func flicksStatsScreen(context: AccountContext) -> ViewController {
+    return FlicksStatsScreen(context: context)
+}
+
 /// What a person offers.
 public func flicksShopScreen(context: AccountContext, userId: Int64, name: String?) -> ViewController {
     return ShopScreen(context: context, userId: userId, name: name)
@@ -204,6 +214,15 @@ final class FlicksGridScreen: FlicksPageScreen {
             self.push(ShopScreen(context: self.context, userId: userId, name: self.author?.name))
         }
         self.header.addSubview(self.shopButton)
+        if self.isMe {
+            let stats = FlicksButton.icon(.stats, size: 24.0, label: "Creator stats", color: self.colors.text)
+            stats.action = { [weak self] in
+                if let self {
+                    self.push(FlicksStatsScreen(context: self.context))
+                }
+            }
+            self.rightButton = stats
+        }
         self.segments.selectedSegmentIndex = 0
         self.segments.isHidden = !self.isMe
         self.segments.overrideUserInterfaceStyle = self.colors.style
@@ -262,7 +281,7 @@ final class FlicksGridScreen: FlicksPageScreen {
         }
         self.setPageTitle(author.name)
         self.avatar.set(author)
-        self.name.text = author.name
+        flicksSetName(self.name, author)
         self.username.text = author.username.isEmpty ? "" : "@" + author.username
         let texts = [flicksNumber(author.followers) + "\nFollowers", flicksNumber(author.followings) + "\nFollowing", flicksNumber(author.likes) + "\nLikes"]
         for i in 0 ..< min(texts.count, self.numbers.count) {
@@ -484,8 +503,8 @@ private final class FlicksPersonCell: UITableViewCell {
             self.avatar = avatar
         }
         self.avatar?.set(person)
-        self.name.text = person.name
         self.name.textColor = colors.text
+        flicksSetName(self.name, person)
         self.username.text = person.username.isEmpty ? "" : "@" + person.username
         self.username.textColor = colors.gray
         self.follow.isHidden = person.me

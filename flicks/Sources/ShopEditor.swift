@@ -6,7 +6,35 @@ import PhotosUI
 import UniformTypeIdentifiers
 import AccountContext
 
-/// A new product, or changes to one: photo, name, price and description.
+/// A photo of a product: one it has already, or a new one.
+final class ShopPhoto {
+    let path: String
+    let image: UIImage?
+    let data: Data?
+
+    init(path: String) {
+        self.path = path
+        self.image = nil
+        self.data = nil
+    }
+
+    init(image: UIImage, data: Data) {
+        self.path = ""
+        self.image = image
+        self.data = data
+    }
+
+    func show(in view: FlicksImageView) {
+        if let image = self.image {
+            view.set(nil)
+            view.image = image
+        } else {
+            view.set(FlicksController.url(self.path))
+        }
+    }
+}
+
+/// A new product, or changes to one: photos, name, price and description.
 final class ShopEditorController: UIViewController, UITextFieldDelegate, UITextViewDelegate, PHPickerViewControllerDelegate, UIImagePickerControllerDelegate, UINavigationControllerDelegate {
     private let flicksController: FlicksController
     private let product: ShopProduct?
@@ -22,13 +50,19 @@ final class ShopEditorController: UIViewController, UITextFieldDelegate, UITextV
     private let details = UITextView()
     private let placeholder = flicksLabel(16.0, color: .placeholderText)
     private let message = flicksLabel(14.0, color: .systemRed)
-    private var newPhoto: Data?
+    private static let limit = 8
+    private var photos: [ShopPhoto]
+    private var photosChanged = false
+    private let strip = UIScrollView()
+    private let stripRow = UIStackView()
+    private var stripHeight: NSLayoutConstraint?
     private var saving = false
 
     init(context: AccountContext, product: ShopProduct?, saved: @escaping (ShopProduct) -> Void) {
         self.flicksController = FlicksController.get(context)
         self.product = product
         self.saved = saved
+        self.photos = (product?.photos ?? []).map { ShopPhoto(path: $0) }
         super.init(nibName: nil, bundle: nil)
         self.title = product == nil ? "New product" : "Edit product"
     }
@@ -55,12 +89,13 @@ final class ShopEditorController: UIViewController, UITextFieldDelegate, UITextV
         self.photoHint.textAlignment = .center
         self.photoHint.isUserInteractionEnabled = false
         self.photoLoading.color = .darkGray
-        self.photoButton.accessibilityLabel = "Photo"
-        self.photoButton.addTarget(self, action: #selector(self.photoPressed), for: .touchUpInside)
-        if let product = self.product {
-            self.photo.set(FlicksController.url(product.photo))
-            self.photoHint.isHidden = true
-        }
+        self.photoButton.accessibilityLabel = "Add a photo"
+        self.photoButton.addTarget(self, action: #selector(self.addPhotoPressed), for: .touchUpInside)
+        self.strip.showsHorizontalScrollIndicator = false
+        self.stripRow.axis = .horizontal
+        self.stripRow.spacing = 8.0
+        self.stripRow.translatesAutoresizingMaskIntoConstraints = false
+        self.strip.addSubview(self.stripRow)
 
         for (field, text, hint) in [(self.name, self.product?.name, "Name"), (self.price, self.product?.price, "Price, for example 59$")] {
             field.text = text
@@ -89,12 +124,14 @@ final class ShopEditorController: UIViewController, UITextFieldDelegate, UITextV
         self.message.numberOfLines = 0
         self.message.textAlignment = .center
 
-        for view in [self.photo, self.photoHint, self.photoLoading, self.photoButton, self.name, self.price, self.details, self.placeholder, self.message] as [UIView] {
+        for view in [self.photo, self.photoHint, self.photoLoading, self.photoButton, self.strip, self.name, self.price, self.details, self.placeholder, self.message] as [UIView] {
             view.translatesAutoresizingMaskIntoConstraints = false
             self.scroll.addSubview(view)
         }
         let content = self.scroll.contentLayoutGuide
         let width = self.scroll.frameLayoutGuide
+        let stripHeight = self.strip.heightAnchor.constraint(equalToConstant: 0.0)
+        self.stripHeight = stripHeight
         NSLayoutConstraint.activate([
             self.scroll.topAnchor.constraint(equalTo: self.view.topAnchor),
             self.scroll.leadingAnchor.constraint(equalTo: self.view.leadingAnchor),
@@ -113,7 +150,15 @@ final class ShopEditorController: UIViewController, UITextFieldDelegate, UITextV
             self.photoButton.bottomAnchor.constraint(equalTo: self.photo.bottomAnchor),
             self.photoButton.leadingAnchor.constraint(equalTo: self.photo.leadingAnchor),
             self.photoButton.trailingAnchor.constraint(equalTo: self.photo.trailingAnchor),
-            self.name.topAnchor.constraint(equalTo: self.photo.bottomAnchor, constant: 20.0),
+            self.strip.topAnchor.constraint(equalTo: self.photo.bottomAnchor, constant: 12.0),
+            self.strip.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 16.0),
+            self.strip.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -16.0),
+            stripHeight,
+            self.stripRow.topAnchor.constraint(equalTo: self.strip.contentLayoutGuide.topAnchor),
+            self.stripRow.leadingAnchor.constraint(equalTo: self.strip.contentLayoutGuide.leadingAnchor),
+            self.stripRow.trailingAnchor.constraint(equalTo: self.strip.contentLayoutGuide.trailingAnchor),
+            self.stripRow.bottomAnchor.constraint(equalTo: self.strip.contentLayoutGuide.bottomAnchor),
+            self.name.topAnchor.constraint(equalTo: self.strip.bottomAnchor, constant: 12.0),
             self.name.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 16.0),
             self.name.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -16.0),
             self.name.heightAnchor.constraint(equalToConstant: 50.0),
@@ -132,7 +177,93 @@ final class ShopEditorController: UIViewController, UITextFieldDelegate, UITextV
             self.message.trailingAnchor.constraint(equalTo: self.name.trailingAnchor),
             self.message.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -16.0)
         ])
+        self.showPhotos()
         self.updateSave()
+    }
+
+    /// The first one large, as people will see it in the shop, and all of them below.
+    private func showPhotos() {
+        if let first = self.photos.first {
+            first.show(in: self.photo)
+        } else {
+            self.photo.set(nil)
+            self.photo.image = nil
+        }
+        self.photoHint.isHidden = !self.photos.isEmpty
+        for view in self.stripRow.arrangedSubviews {
+            view.removeFromSuperview()
+        }
+        self.stripHeight?.constant = self.photos.isEmpty ? 0.0 : 60.0
+        if self.photos.isEmpty {
+            return
+        }
+        for (index, photo) in self.photos.enumerated() {
+            let small = FlicksImageView()
+            small.backgroundColor = ShopStyle.photo
+            small.contentMode = .scaleAspectFill
+            photo.show(in: small)
+            self.addSmall(small, label: "Photo \(index + 1)", action: { [weak self] button in
+                self?.photoPressed(photo, source: button)
+            })
+        }
+        if self.photos.count < ShopEditorController.limit {
+            let plus = UIImageView(image: FlicksIcon.plus.image(size: 26.0))
+            plus.contentMode = .center
+            plus.tintColor = flicksOrange
+            plus.backgroundColor = .secondarySystemGroupedBackground
+            self.addSmall(plus, label: "Add more photos", action: { [weak self] _ in
+                self?.addPhotoPressed()
+            })
+        }
+    }
+
+    private func addSmall(_ view: UIView, label: String, action: @escaping (UIView) -> Void) {
+        let button = FlicksButton(frame: CGRect())
+        button.accessibilityLabel = label
+        button.clipsToBounds = true
+        button.layer.cornerRadius = 14.0
+        view.isUserInteractionEnabled = false
+        view.translatesAutoresizingMaskIntoConstraints = false
+        button.addSubview(view)
+        NSLayoutConstraint.activate([
+            button.widthAnchor.constraint(equalToConstant: 60.0),
+            button.heightAnchor.constraint(equalToConstant: 60.0),
+            view.topAnchor.constraint(equalTo: button.topAnchor),
+            view.bottomAnchor.constraint(equalTo: button.bottomAnchor),
+            view.leadingAnchor.constraint(equalTo: button.leadingAnchor),
+            view.trailingAnchor.constraint(equalTo: button.trailingAnchor)
+        ])
+        button.action = { [weak button] in
+            if let button {
+                action(button)
+            }
+        }
+        self.stripRow.addArrangedSubview(button)
+    }
+
+    private func photoPressed(_ photo: ShopPhoto, source: UIView) {
+        let sheet = UIAlertController(title: nil, message: nil, preferredStyle: .actionSheet)
+        if self.photos.first !== photo {
+            sheet.addAction(UIAlertAction(title: "Make it the first photo", style: .default, handler: { [weak self] _ in
+                self?.movePhoto(photo, first: true)
+            }))
+        }
+        sheet.addAction(UIAlertAction(title: "Remove photo", style: .destructive, handler: { [weak self] _ in
+            self?.movePhoto(photo, first: false)
+        }))
+        sheet.addAction(UIAlertAction(title: "Cancel", style: .cancel, handler: nil))
+        sheet.popoverPresentationController?.sourceView = source
+        self.present(sheet, animated: true, completion: nil)
+    }
+
+    private func movePhoto(_ photo: ShopPhoto, first: Bool) {
+        self.photos.removeAll(where: { $0 === photo })
+        if first {
+            self.photos.insert(photo, at: 0)
+        }
+        self.photosChanged = true
+        self.showPhotos()
+        self.changed()
     }
 
     private func updateSave() {
@@ -142,7 +273,7 @@ final class ShopEditorController: UIViewController, UITextFieldDelegate, UITextV
             self.navigationItem.rightBarButtonItem = UIBarButtonItem(customView: spinner)
         } else {
             let save = UIBarButtonItem(title: self.product == nil ? "Add" : "Save", style: .done, target: self, action: #selector(self.savePressed))
-            save.isEnabled = (self.newPhoto != nil || self.product != nil) && !self.nameText.isEmpty && !self.priceText.isEmpty
+            save.isEnabled = !self.photos.isEmpty && !self.nameText.isEmpty && !self.priceText.isEmpty
             self.navigationItem.rightBarButtonItem = save
         }
     }
@@ -201,7 +332,7 @@ final class ShopEditorController: UIViewController, UITextFieldDelegate, UITextV
         self.scroll.isUserInteractionEnabled = false
         self.message.text = nil
         self.updateSave()
-        self.flicksController.saveProduct(id: self.product?.id, name: self.nameText, price: self.priceText, details: self.details.text.trimmingCharacters(in: .whitespacesAndNewlines), photo: self.newPhoto, completion: { [weak self] product, error in
+        self.flicksController.saveProduct(id: self.product?.id, name: self.nameText, price: self.priceText, details: self.details.text.trimmingCharacters(in: .whitespacesAndNewlines), photos: self.photosChanged ? self.photos : nil, completion: { [weak self] product, error in
             guard let self else {
                 return
             }
@@ -221,8 +352,12 @@ final class ShopEditorController: UIViewController, UITextFieldDelegate, UITextV
 
     // MARK: the photo
 
-    @objc private func photoPressed() {
+    @objc private func addPhotoPressed() {
         self.view.endEditing(true)
+        if self.photos.count >= ShopEditorController.limit {
+            self.message.text = "A product can have up to 8 photos."
+            return
+        }
         if !UIImagePickerController.isSourceTypeAvailable(.camera) {
             self.openGallery()
             return
@@ -255,7 +390,8 @@ final class ShopEditorController: UIViewController, UITextFieldDelegate, UITextV
     private func openGallery() {
         var configuration = PHPickerConfiguration()
         configuration.filter = .images
-        configuration.selectionLimit = 1
+        configuration.selectionLimit = max(1, ShopEditorController.limit - self.photos.count)
+        configuration.selection = .ordered
         let picker = PHPickerViewController(configuration: configuration)
         picker.delegate = self
         self.present(picker, animated: true, completion: nil)
@@ -268,43 +404,59 @@ final class ShopEditorController: UIViewController, UITextFieldDelegate, UITextV
     func imagePickerController(_ picker: UIImagePickerController, didFinishPickingMediaWithInfo info: [UIImagePickerController.InfoKey: Any]) {
         let image = info[.originalImage] as? UIImage
         picker.dismiss(animated: true, completion: nil)
-        self.setPhoto(image.flatMap { ShopPhoto.smaller($0) })
+        self.addPhotos([image.flatMap { ShopPhotoFile.smaller($0) }])
     }
 
     func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {
         picker.dismiss(animated: true, completion: nil)
-        guard let provider = results.first?.itemProvider else {
+        if results.isEmpty {
             return
         }
         self.photoHint.isHidden = true
         self.photoLoading.startAnimating()
         self.photoButton.isEnabled = false
-        let _ = provider.loadDataRepresentation(forTypeIdentifier: UTType.image.identifier, completionHandler: { [weak self] data, _ in
-            let image = data.flatMap { ShopPhoto.smaller($0) }
-            DispatchQueue.main.async {
-                self?.photoLoading.stopAnimating()
-                self?.photoButton.isEnabled = true
-                self?.setPhoto(image)
-            }
+        self.strip.isUserInteractionEnabled = false
+        let images = FlicksBox<[Int: UIImage]>([:])
+        let group = DispatchGroup()
+        for (index, result) in results.enumerated() {
+            group.enter()
+            let _ = result.itemProvider.loadDataRepresentation(forTypeIdentifier: UTType.image.identifier, completionHandler: { data, _ in
+                let image = data.flatMap { ShopPhotoFile.smaller($0) }
+                DispatchQueue.main.async {
+                    images.value[index] = image
+                    group.leave()
+                }
+            })
+        }
+        let count = results.count
+        group.notify(queue: .main, execute: { [weak self] in
+            self?.photoLoading.stopAnimating()
+            self?.photoButton.isEnabled = true
+            self?.strip.isUserInteractionEnabled = true
+            self?.addPhotos((0 ..< count).map { images.value[$0] })
         })
     }
 
-    private func setPhoto(_ image: UIImage?) {
-        guard let image, let data = image.jpegData(compressionQuality: 0.88) else {
-            self.photoHint.isHidden = self.photo.image != nil
-            self.message.text = FlicksController.errorText("not_photo")
-            return
+    private func addPhotos(_ images: [UIImage?]) {
+        var failed = false
+        for image in images {
+            if let image, let data = image.jpegData(compressionQuality: 0.88), self.photos.count < ShopEditorController.limit {
+                self.photos.append(ShopPhoto(image: image, data: data))
+                self.photosChanged = true
+            } else {
+                failed = true
+            }
         }
-        self.photo.set(nil)
-        self.photo.image = image
-        self.photoHint.isHidden = true
-        self.newPhoto = data
+        self.showPhotos()
         self.changed()
+        if failed {
+            self.message.text = FlicksController.errorText("not_photo")
+        }
     }
 }
 
 /// Makes a photo small enough to send. Works on any thread.
-private enum ShopPhoto {
+private enum ShopPhotoFile {
     private static let side: CGFloat = 1600.0
 
     /// Read small right away: a photo of 48 megapixels would take 200 MB otherwise.
@@ -315,12 +467,12 @@ private enum ShopPhoto {
         let options: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
             kCGImageSourceCreateThumbnailWithTransform: true,
-            kCGImageSourceThumbnailMaxPixelSize: Int(ShopPhoto.side)
+            kCGImageSourceThumbnailMaxPixelSize: Int(ShopPhotoFile.side)
         ]
         guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else {
             return nil
         }
-        return ShopPhoto.smaller(UIImage(cgImage: image))
+        return ShopPhotoFile.smaller(UIImage(cgImage: image))
     }
 
     /// On white: a photo without a background would turn black as JPEG.
@@ -329,7 +481,7 @@ private enum ShopPhoto {
         if longest <= 0.0 {
             return nil
         }
-        let scale = min(1.0, ShopPhoto.side / longest)
+        let scale = min(1.0, ShopPhotoFile.side / longest)
         let size = CGSize(width: max(1.0, floor(image.size.width * scale)), height: max(1.0, floor(image.size.height * scale)))
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1.0

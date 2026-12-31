@@ -202,6 +202,11 @@ final class ShopScreen: FlicksPageScreen, UICollectionViewDataSource, UICollecti
                 })
             }
         }
+        controller.reviews = { [weak self] in
+            if let self {
+                self.push(ShopReviewsScreen(context: self.context, userId: product.user.id))
+            }
+        }
         controller.changed = { [weak self] in
             self?.updateCard(product)
         }

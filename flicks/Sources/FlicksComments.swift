@@ -16,7 +16,7 @@ func flicksCommentsController(context: AccountContext, flick: Flick, changed: @e
     return navigation
 }
 
-private func flicksAge(_ created: Int64) -> String {
+func flicksAge(_ created: Int64) -> String {
     let seconds = max(0, Int64(Date().timeIntervalSince1970) - created)
     if seconds < 60 {
         return "now"
@@ -62,8 +62,8 @@ private final class FlicksCommentCell: UITableViewCell {
             self.avatar = avatar
         }
         self.avatar?.set(comment.user)
-        self.name.text = comment.user.name + "  ·  " + flicksAge(comment.created)
         self.name.textColor = colors.gray
+        flicksSetName(self.name, comment.user, suffix: "  ·  " + flicksAge(comment.created))
         self.comment.text = comment.text
         self.comment.textColor = colors.text
         self.openAuthor = openAuthor

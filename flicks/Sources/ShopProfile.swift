@@ -101,6 +101,11 @@ public final class FlicksProductsView: UIView {
                 shopMessageSeller(product, context: self.context, from: controller, toast: toast)
             }
         }
+        page.reviews = { [weak self] in
+            if let self {
+                self.controller?.push(ShopReviewsScreen(context: self.context, userId: self.userId))
+            }
+        }
         page.removed = { [weak self] text in
             if let self {
                 self.flicksController.removeShown(product, userId: self.userId)
@@ -131,7 +136,7 @@ private final class ShopProfileCard: UIControl {
 
     func set(_ product: ShopProduct) {
         self.card.bind(product)
-        self.accessibilityLabel = product.name + ", " + product.price
+        self.accessibilityLabel = product.name + ", " + product.price + (product.sold ? ", sold out" : "")
     }
 
     override func layoutSubviews() {

@@ -38,6 +38,31 @@ func flicksLabel(_ size: CGFloat, _ weight: UIFont.Weight = .regular, color: UIC
     return label
 }
 
+/// Puts a name into a label, with our orange badge behind it for sellers who were checked.
+/// Telegram's own blue one stays Telegram's.
+func flicksSetName(_ label: UILabel, _ author: FlickAuthor, suffix: String = "") {
+    guard author.verified, let font = label.font else {
+        label.text = author.name + suffix
+        label.accessibilityLabel = nil
+        return
+    }
+    let side = ceil(font.pointSize * 1.05)
+    let attachment = NSTextAttachment()
+    attachment.image = UIGraphicsImageRenderer(size: CGSize(width: side, height: side)).image { _ in
+        let rect = CGRect(x: 0.0, y: 0.0, width: side, height: side)
+        FlicksIcon.seal.image(size: side).withTintColor(flicksOrange, renderingMode: .alwaysOriginal).draw(in: rect)
+        FlicksIcon.check.image(size: side).withTintColor(.white, renderingMode: .alwaysOriginal).draw(in: rect)
+    }
+    attachment.bounds = CGRect(x: 0.0, y: (font.capHeight - side) / 2.0, width: side, height: side)
+    let color: UIColor = label.textColor
+    let text = NSMutableAttributedString(string: author.name + " ")
+    text.append(NSAttributedString(attachment: attachment))
+    text.append(NSAttributedString(string: suffix))
+    text.addAttributes([.font: font, .foregroundColor: color], range: NSRange(location: 0, length: text.length))
+    label.attributedText = text
+    label.accessibilityLabel = author.name + ", verified" + suffix
+}
+
 /// A button that runs a closure and shrinks a little while it is pressed.
 final class FlicksButton: UIButton {
     var action: (() -> Void)?
