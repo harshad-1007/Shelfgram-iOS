@@ -387,6 +387,16 @@ public func chatListViewForLocation(chatListLocation: ChatListControllerLocation
     edit(v2 + 'BUILD', (context, context + dep))
     edit(v2 + 'Sources/ChatListV2ScreenFolders.swift',
         ('import AccountContext\n', 'import AccountContext\n' + use),
+        # the tabs are drawn anew when a folder is locked or unlocked
+        ('''        return (combineLatest(queue: .mainQueue(),
+            filterItems,
+''', '''        filterItems = combineLatest(filterItems, FolderLock.get(self.context.account).changes)
+        |> map { items, _ -> (Int, [(ChatListFilter, Int, Bool)]) in
+            return items
+        }
+        return (combineLatest(queue: .mainQueue(),
+            filterItems,
+'''),
         # a locked folder shows it, and asks before it opens
         ('title = HorizontalTabsComponent.Tab.Title(text: text.text, entities', 'title = HorizontalTabsComponent.Tab.Title(text: text.text + (FolderLock.get(self.context.account).isLocked(folderId: idValue) ? " \U0001F512" : ""), entities'),
         ('''                        } else {

@@ -472,6 +472,7 @@ public final class FlicksController {
             if json != nil {
                 self?.tell(["user": userId, "following": on])
                 self?.refreshMe()
+                self?.loadUser(userId, completion: { _, _ in })
             }
             completion(json == nil ? error ?? "server" : nil)
         })

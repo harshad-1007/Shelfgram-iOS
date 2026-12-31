@@ -406,6 +406,8 @@ final class FlicksPeopleScreen: FlicksPageScreen, UITableViewDataSource, UITable
                 self.people.append(contentsOf: people)
                 self.table.reloadData()
             }
+            // it lies over the first rows and would take their taps
+            self.empty.isHidden = !self.people.isEmpty
             if !self.people.isEmpty {
                 self.empty.text = ""
             } else if people == nil {
