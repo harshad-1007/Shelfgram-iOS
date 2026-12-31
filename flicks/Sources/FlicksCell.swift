@@ -11,6 +11,7 @@ protocol FlicksCellDelegate: AnyObject {
     func flickAuthor(_ cell: FlicksCell)
     func flickComments(_ cell: FlicksCell)
     func flickShare(_ cell: FlicksCell)
+    func flickGift(_ cell: FlicksCell)
     func flickMore(_ cell: FlicksCell, source: UIView)
     func flickUserPaused(_ paused: Bool)
     func flickSeeking(_ seeking: Bool)
@@ -133,6 +134,7 @@ final class FlicksCell: UICollectionViewCell, UIGestureRecognizerDelegate {
     private let like = FlicksButton.icon(.like, size: 30.0, label: "Like")
     private let comment = FlicksButton.icon(.comment, size: 30.0, label: "Comments")
     private let share = FlicksButton.icon(.share, size: 30.0, label: "Share")
+    private let gift = FlicksButton.icon(.gift, size: 30.0, label: "Send a Gift")
     private let save = FlicksButton.icon(.save, size: 30.0, label: "Save")
     private let more = FlicksButton.icon(.more, size: 30.0, label: "More")
     private let likeCount = flicksLabel(12.0, .semibold, shadow: true)
@@ -217,7 +219,7 @@ final class FlicksCell: UICollectionViewCell, UIGestureRecognizerDelegate {
             label.textAlignment = .center
             self.buttons.addSubview(label)
         }
-        for button in [self.like, self.comment, self.share, self.save, self.more] {
+        for button in [self.like, self.comment, self.share, self.gift, self.save, self.more] {
             button.addShadow()
             self.buttons.addSubview(button)
         }
@@ -238,6 +240,12 @@ final class FlicksCell: UICollectionViewCell, UIGestureRecognizerDelegate {
                 return
             }
             self.delegate?.flickShare(self)
+        }
+        self.gift.action = { [weak self] in
+            guard let self else {
+                return
+            }
+            self.delegate?.flickGift(self)
         }
         self.save.action = { [weak self] in
             guard let self else {
@@ -308,6 +316,7 @@ final class FlicksCell: UICollectionViewCell, UIGestureRecognizerDelegate {
             return
         }
         self.follow.isHidden = flick.user.me
+        self.gift.isHidden = flick.user.me
         self.follow.setTitle(flick.user.following ? "Following" : "Follow", for: .normal)
         self.like.setImage((flick.liked ? FlicksIcon.likeFilled : FlicksIcon.like).image(size: 30.0), for: .normal)
         self.like.tintColor = flick.liked ? flicksOrange : .white
@@ -361,8 +370,8 @@ final class FlicksCell: UICollectionViewCell, UIGestureRecognizerDelegate {
         self.info.frame = CGRect(x: 14.0, y: size.height - self.bottomInset - 28.0 - infoHeight, width: infoWidth, height: infoHeight)
 
         var y: CGFloat = 0.0
-        let rows: [(FlicksButton, UILabel?)] = [(self.like, self.likeCount), (self.comment, self.commentCount), (self.share, nil), (self.save, nil), (self.more, nil)]
-        for (button, label) in rows {
+        let rows: [(FlicksButton, UILabel?)] = [(self.like, self.likeCount), (self.comment, self.commentCount), (self.share, nil), (self.gift, nil), (self.save, nil), (self.more, nil)]
+        for (button, label) in rows where !button.isHidden {
             button.bounds = CGRect(x: 0.0, y: 0.0, width: 52.0, height: 42.0)
             button.center = CGPoint(x: 30.0, y: y + 21.0)
             y += 42.0

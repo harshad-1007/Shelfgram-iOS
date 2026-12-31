@@ -163,26 +163,31 @@ func shopMessageSeller(_ product: ShopProduct, context: AccountContext, from con
         let text = NSAttributedString(string: "Hi! Is “\(product.name)” (\(product.price)) still available?")
         context.sharedContext.navigateToChatController(NavigateToChatControllerParams(navigationController: navigationController, context: context, chatLocation: .peer(peer), updateTextInputState: ChatTextInputState(inputText: text)))
     }
+    flicksFindPeer(product.user, context: context, found: open, toast: toast)
+}
+
+/// Finds this person in Telegram; otherwise says that they can't be reached.
+func flicksFindPeer(_ user: FlickAuthor, context: AccountContext, found: @escaping (EnginePeer) -> Void, toast: @escaping (String) -> Void) {
     let find: () -> Void = {
-        let _ = (context.engine.peers.resolvePeerByName(name: product.user.username, referrer: nil)
+        let _ = (context.engine.peers.resolvePeerByName(name: user.username, referrer: nil)
         |> deliverOnMainQueue).start(next: { result in
             guard case let .result(peer) = result else {
                 return
             }
             // a username can move to somebody else
-            if let peer, peer.id.id._internalGetInt64Value() == product.user.id {
-                open(peer)
+            if let peer, peer.id.id._internalGetInt64Value() == user.id {
+                found(peer)
             } else {
                 toast("This person can't be reached.")
             }
         })
     }
-    let peerId = EnginePeer.Id(namespace: Namespaces.Peer.CloudUser, id: EnginePeer.Id.Id._internalFromInt64Value(product.user.id))
+    let peerId = EnginePeer.Id(namespace: Namespaces.Peer.CloudUser, id: EnginePeer.Id.Id._internalFromInt64Value(user.id))
     let _ = (context.engine.data.get(TelegramEngine.EngineData.Item.Peer.Peer(id: peerId))
     |> deliverOnMainQueue).start(next: { peer in
         if let peer {
-            open(peer)
-        } else if !product.user.username.isEmpty {
+            found(peer)
+        } else if !user.username.isEmpty {
             find()
         } else {
             toast("This person can't be reached.")

@@ -58,6 +58,7 @@ public final class FlicksScreen: ViewController, UICollectionViewDataSource, UIC
     private var focused = true
     private var active = true
     private var covered = false
+    private var openingGifts = false
     private var userPaused = false
     private var seeking = false
     private var hasSound = false
@@ -843,6 +844,56 @@ public final class FlicksScreen: ViewController, UICollectionViewDataSource, UIC
                 self?.toast(text)
             })
         }
+    }
+
+    /// Telegram's own page of gifts for the person who made the Flick: they choose and pay there.
+    func flickGift(_ cell: FlicksCell) {
+        guard let user = cell.flick?.user else {
+            return
+        }
+        let context = self.context
+        guard !context.isFrozen, context.starsContext != nil else {
+            self.toast("Gifts are not available for this account.")
+            return
+        }
+        flicksFindPeer(user, context: context, found: { [weak self] peer in
+            self?.openGifts(peer.id)
+        }, toast: { [weak self] text in
+            self?.toast(text)
+        })
+    }
+
+    private func openGifts(_ peerId: EnginePeer.Id) {
+        guard !self.openingGifts else {
+            return
+        }
+        self.openingGifts = true
+        let context = self.context
+        // what this person accepts, asked for anew; without an answer the gifts open anyway
+        let refused = context.engine.peers.fetchAndUpdateCachedPeerData(peerId: peerId)
+        |> take(1)
+        |> timeout(4.0, queue: Queue.mainQueue(), alternate: .single(false))
+        |> mapToSignal { _ -> Signal<TelegramDisallowedGifts?, NoError> in
+            return context.engine.data.get(TelegramEngine.EngineData.Item.Peer.DisallowedGifts(id: peerId))
+        }
+        let options = context.engine.payments.premiumGiftCodeOptions(peerId: nil, onlyCached: true)
+        |> filter { !$0.isEmpty }
+        |> take(1)
+        |> timeout(4.0, queue: Queue.mainQueue(), alternate: .single([]))
+        let _ = (combineLatest(refused, options)
+        |> take(1)
+        |> deliverOnMainQueue).start(next: { [weak self] refused, options in
+            guard let self else {
+                return
+            }
+            self.openingGifts = false
+            if refused == .All {
+                self.toast("This person doesn't accept gifts.")
+                return
+            }
+            let premiumOptions = options.filter { $0.users == 1 }.map { CachedPremiumGiftOption(months: $0.months, currency: $0.currency, amount: $0.amount, botUrl: "", storeProductId: $0.storeProductId) }
+            self.push(context.sharedContext.makeGiftOptionsController(context: context, peerId: peerId, premiumOptions: premiumOptions, hasBirthday: false, completion: nil))
+        })
     }
 
     func flickMore(_ cell: FlicksCell, source: UIView) {
