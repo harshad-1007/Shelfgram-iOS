@@ -114,8 +114,8 @@ final class FlicksCell: UICollectionViewCell, UIGestureRecognizerDelegate {
     private var isFast = false
     private var isExpanded = false
     private var bottomInset: CGFloat = 0.0
-    private var timer: Timer?
-    private var loadingTimer: Timer?
+    private var timer: Foundation.Timer?
+    private var loadingTimer: Foundation.Timer?
     private var readyObservation: NSKeyValueObservation?
 
     private let video = FlicksVideoView()
@@ -469,7 +469,7 @@ final class FlicksCell: UICollectionViewCell, UIGestureRecognizerDelegate {
         self.error.isHidden = !failed
         if self.isPlaying, !failed, let player = self.player, player.isWaiting {
             // a short wait needs no spinner
-            self.loadingTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: false, block: { [weak self] _ in
+            self.loadingTimer = Foundation.Timer.scheduledTimer(withTimeInterval: 0.5, repeats: false, block: { [weak self] _ in
                 if let self, self.isPlaying, self.player?.isWaiting ?? false {
                     self.loading.startAnimating()
                 }
@@ -502,7 +502,7 @@ final class FlicksCell: UICollectionViewCell, UIGestureRecognizerDelegate {
         self.timer?.invalidate()
         self.timer = nil
         if play {
-            let timer = Timer(timeInterval: 1.0 / 20.0, repeats: true, block: { [weak self] _ in
+            let timer = Foundation.Timer(timeInterval: 1.0 / 20.0, repeats: true, block: { [weak self] _ in
                 guard let self, let player = self.player else {
                     return
                 }

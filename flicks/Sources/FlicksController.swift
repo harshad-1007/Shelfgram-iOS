@@ -210,7 +210,7 @@ public final class FlicksController {
     private var ready = Set<Int64>()
     /// Likes, comments, followers and reviews that have not been looked at.
     private(set) var unread = 0
-    private var noticeTimer: Timer?
+    private var noticeTimer: Foundation.Timer?
     private var plansAsked = -10000.0
 
     private init(context: AccountContext, userId: Int64) {
@@ -679,7 +679,7 @@ public final class FlicksController {
     /// Asked for while the app is open; to wake a closed app the server would need Apple's push service.
     func watchNotices() {
         if self.noticeTimer == nil {
-            let timer = Timer(timeInterval: 45.0, repeats: true, block: { [weak self] _ in
+            let timer = Foundation.Timer(timeInterval: 45.0, repeats: true, block: { [weak self] _ in
                 self?.checkNotices()
             })
             RunLoop.main.add(timer, forMode: .common)

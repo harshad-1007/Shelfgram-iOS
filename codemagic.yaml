@@ -78,10 +78,11 @@ workflows:
         script: |
           OUT="$CM_BUILD_DIR/out"; mkdir -p "$OUT"; cd "$SOURCE_DIR"
           python3 build-system/Make/ImportCertificates.py --path build-system/shelfgram-codesigning/certs || exit 1
-          BEGAN=$(date +%s); STOP=$(( $(cat /tmp/started) + 95 * 60 )); rm -f /tmp/stopped
+          BEGAN=$(date +%s); STOP=$(( $(cat /tmp/started) + 95 * 60 )); rm -f /tmp/stopped /tmp/pipe
+          mkfifo /tmp/pipe; tee /tmp/build.log < /tmp/pipe &  # the log is shown and also kept, for ERRORS.txt
           python3 -u build-system/Make/Make.py --bazelUserRoot=/private/var/tmp/_bazel_containerhost --cacheDir="$CACHE_DIR" build --continueOnError \
             --configurationPath=build-system/shelfgram.json --codesigningInformationPath=build-system/shelfgram-codesigning \
-            --configuration=release_arm64 --buildNumber=$((50000 + ${PROJECT_BUILD_NUMBER:-1})) &
+            --configuration=release_arm64 --buildNumber=$((50000 + ${PROJECT_BUILD_NUMBER:-1})) > /tmp/pipe 2>&1 &
           MAKE=$!
           while kill -0 $MAKE 2>/dev/null; do
             if [ "$(date +%s)" -ge $STOP ]; then
@@ -97,7 +98,9 @@ workflows:
           elif [ $CODE = 0 ] && cp bazel-bin/Telegram/Telegram.ipa "$OUT/Shelfgram-without-key.ipa"; then
             echo "FINISHED in $TOOK minutes." > "$OUT/RESULT.txt"
           else
-            echo "FAILED after $TOOK minutes (code $CODE). The reason is in the Build step's log." > "$OUT/RESULT.txt"
+            echo "FAILED after $TOOK minutes (code $CODE). The reason is in ERRORS.txt." > "$OUT/RESULT.txt"
+            sleep 2; grep -E -A 8 'error:|^ERROR' /tmp/build.log | sed "s/$TELEGRAM_API_ID/API_ID/g" | cut -c1-600 | head -n 3000 > "$OUT/ERRORS.txt"
+            echo "--- the end of the log" >> "$OUT/ERRORS.txt"; tail -n 60 /tmp/build.log | sed "s/$TELEGRAM_API_ID/API_ID/g" | cut -c1-600 >> "$OUT/ERRORS.txt"
             [ $TOOK -lt 10 ] && { cat "$OUT/RESULT.txt"; exit 1; }  # a late failure still ends well, so that the work is kept
           fi
           cat "$OUT/RESULT.txt"
@@ -111,3 +114,4 @@ workflows:
     artifacts:
       - out/*.ipa
       - out/RESULT.txt
+      - out/ERRORS.txt
