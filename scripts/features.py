@@ -5,6 +5,12 @@ UI = 'submodules/TelegramUI/'
 ACCOUNT = '        "//submodules/AccountContext",\n'
 
 def apply(src, here, edit):
+    # Telegram checks before a build who uses its database directly. The folder lock needs the real contact list, so it is on the list.
+    for name in ('AllowedImporters', 'AllowedPostboxAccess'):
+        path = src / f'submodules/Postbox/{name}.txt'
+        lines = path.read_text(encoding='utf-8').splitlines()
+        entries = {line for line in lines if line and not line.startswith('#')} | {'submodules/ShelfgramFolderLock/Sources/FolderLock.swift'}
+        path.write_text('\n'.join([line for line in lines if line.startswith('#')] + sorted(entries)) + '\n', encoding='utf-8', newline='\n')
     for folder, module in (('flicks', 'ShelfgramFlicks'), ('lock', 'ShelfgramFolderLock')):
         shutil.copytree(here / folder, src / 'submodules' / module, dirs_exist_ok=True)
     # this one is a part of Telegram's profile page
