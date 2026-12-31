@@ -217,10 +217,8 @@ func searchChats(context: AccountContext, query: String) -> Signal<[EngineRender
         }
 ''', ''))
 
-    # somebody's profile: no three dots, no name to edit, nothing to add or delete
+    # somebody's profile: no name to edit, nothing to add, share or delete; Block is a row for everybody
     edit(PROFILE + 'PeerInfoData/Sources/PeerInfoData.swift',
-        ('        if peerInfoUserHeaderHasMore(user, isSecretChat: isSecretChat, isContact: isContact) {\n            result.append(.more)\n',
-         '        if user.botInfo != nil || user.isDeleted, peerInfoUserHeaderHasMore(user, isSecretChat: isSecretChat, isContact: isContact) {\n            result.append(.more)\n'),
         ('''        if let isContact = isContact, !isContact {
             return false
         }
@@ -229,6 +227,12 @@ func searchChats(context: AccountContext, query: String) -> Signal<[EngineRender
 ''', '''        return false
     } else if case let .channel(peer) = peer {
 '''))
+    menu = PROFILE + 'PeerInfoScreen/Sources/PeerInfoScreenPerformButtonAction.swift'
+    cut(menu, '                    if user.botInfo == nil && data.isContact, case let .user(peer) = strongSelf.data?.peer, let phone = peer.phone {\n',
+        '                    if strongSelf.peerId.namespace == Namespaces.Peer.CloudUser, !user.isDeleted && user.botInfo == nil && !user.flags.contains(.isSupport) {\n')
+    cut(menu, '''                    if strongSelf.peerId.namespace == Namespaces.Peer.CloudUser && user.botInfo == nil && !user.flags.contains(.isSupport) {
+                        if data.isContact {
+''', '                    let finalItemsCount = items.count\n')
     edit(PROFILE + 'PeerInfoScreen/Sources/PeerInfoProfileItems.swift',
         ('''            if !data.isContact, user.botInfo == nil {
                 items[currentPeerInfoSection]!.append(PeerInfoScreenActionItem(id: ItemAddToContacts, text: presentationData.strings.PeerInfo_AddToContacts, action: {
