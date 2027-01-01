@@ -71,7 +71,7 @@ final class ShelfPlanScreen: FlicksPageScreen {
         badge.addSubview(icon)
         content.add(flicksStack(.vertical, spacing: 0.0, alignment: .center, [badge]))
         content.add(text: self.seller ? "Seller plan" : "Shelfgram Premium", size: 24.0, .semibold, color: text, centered: true, above: 14.0)
-        content.add(text: self.seller ? "For those who sell more." : "A little extra for the app. Telegram's own Premium is something else and stays as it is.", size: 15.0, color: gray, centered: true, above: 6.0)
+        content.add(text: self.seller ? "For those who sell more." : "What Shelfgram has that normal Telegram does not.", size: 15.0, color: gray, centered: true, above: 6.0)
 
         guard let plans = self.plans else {
             content.add(text: self.error.flatMap { FlicksController.errorText($0) } ?? "Loading…", size: 15.0, color: gray, centered: true, above: 28.0)
@@ -92,8 +92,10 @@ final class ShelfPlanScreen: FlicksPageScreen {
         }
 
         if self.seller {
-            content.add(self.benefit(.bag, "Up to 300 products", "You have \(plans.products). Without the plan \(plans.freeProducts) are possible."), above: 24.0)
-            content.add(self.benefit(.stats, "Shop statistics", "See which products people open, and how many message you about them."), above: 14.0)
+            content.add(self.card([
+                self.benefit(.bag, "Up to 300 products", "You have \(plans.products). Without the plan \(plans.freeProducts) are possible."),
+                self.benefit(.stats, "Shop statistics", "See which products people open, and how many message you about them.")
+            ]), above: 24.0)
             content.add(self.link("My requests", { [weak self] in
                 if let self {
                     self.push(ShelfOrdersScreen(context: self.context))
@@ -110,9 +112,21 @@ final class ShelfPlanScreen: FlicksPageScreen {
                 }
             }), above: 8.0)
         } else {
-            content.add(self.benefit(.play, "No ads", "Nothing promoted between the Flicks."), above: 24.0)
-            content.add(self.benefit(.premium, "Your colour", "Blue, violet, green or pink in place of orange, in the whole app."), above: 14.0)
-            content.add(self.benefit(.save, "App icons", "Five more icons for your Home Screen."), above: 14.0)
+            content.add(text: "With Premium", size: 17.0, .semibold, color: text, above: 26.0)
+            content.add(self.card([
+                self.benefit(.play, "No ads", "Nothing promoted between the Flicks."),
+                self.benefit(.premium, "Your colour", "Blue, violet, green or pink in place of orange, in the whole app."),
+                self.benefit(.save, "App icons", "Five more icons for your Home Screen.")
+            ]), above: 10.0)
+            content.add(text: "Free for everyone", size: 17.0, .semibold, color: text, above: 26.0)
+            content.add(self.card([
+                self.benefit(.accounts, "Up to 100 accounts", "Telegram stops at 3, or 4 with its own Premium."),
+                self.benefit(.flicks, "Flicks", "Short videos, with followers and gifts."),
+                self.benefit(.bag, "Shop", "Show your products on your profile."),
+                self.benefit(.lock, "Locked folders", "Opened by Face ID, Touch ID or passcode."),
+                self.benefit(.translate, "One-tap translation", "A button beside messages in another language."),
+                self.benefit(.stats, "Creator statistics", "See how your Flicks are doing.")
+            ]), above: 10.0)
             content.add(text: "App colour", size: 17.0, .semibold, color: text, above: 26.0)
             content.add(self.colorRow(), above: 12.0)
             if ShelfgramPremium.chosenColor != ShelfgramPremium.shownColor {
@@ -134,7 +148,7 @@ final class ShelfPlanScreen: FlicksPageScreen {
         content.add(text: plan.until > 0 ? "Make it longer" : "Choose", size: 17.0, .semibold, color: text, above: 28.0)
         let choices = ShelfChoicesView(self.seller ? plans.sellerPrices : plans.premiumPrices, colors: self.colors)
         content.add(choices, above: 10.0)
-        content.add(text: plans.how, size: 13.0, color: gray, above: 12.0)
+        content.add(text: self.seller ? plans.how : plans.how + "\nTelegram's own Premium is something else. It is not part of this.", size: 13.0, color: gray, above: 12.0)
         let send = shelfButton("Send request")
         send.action = { [weak self, weak choices] in
             if let choices {
@@ -168,6 +182,23 @@ final class ShelfPlanScreen: FlicksPageScreen {
             }
             self?.load()
         })
+    }
+
+    /// Some benefits, one below the other in one box.
+    private func card(_ rows: [UIView]) -> UIView {
+        let box = UIView()
+        box.backgroundColor = self.colors.field
+        box.layer.cornerRadius = 16.0
+        let stack = flicksStack(.vertical, spacing: 14.0, alignment: .fill, rows)
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        box.addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.topAnchor.constraint(equalTo: box.topAnchor, constant: 14.0),
+            stack.bottomAnchor.constraint(equalTo: box.bottomAnchor, constant: -14.0),
+            stack.leadingAnchor.constraint(equalTo: box.leadingAnchor, constant: 16.0),
+            stack.trailingAnchor.constraint(equalTo: box.trailingAnchor, constant: -16.0)
+        ])
+        return box
     }
 
     private func benefit(_ icon: FlicksIcon, _ title: String, _ line: String) -> UIView {

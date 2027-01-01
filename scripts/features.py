@@ -22,6 +22,7 @@ def apply(src, here, edit):
     lock(edit)
     no_calls_tab(edit)
     shutil.copy(here / 'translate/MessageTranslations.swift', src / 'submodules/TranslateUI/Sources')
+    accounts(edit)
     translate(edit)
 
 def flicks(edit):
@@ -589,6 +590,28 @@ private func openChatWithoutLock(_ params: NavigateToChatControllerParams) {
             })
         }
 '''))
+
+def accounts(edit):
+    """Many accounts for everybody. Telegram's app stops at 3, or 4 with its Premium."""
+    edit('submodules/AccountUtils/Sources/AccountUtils.swift',
+        ('maximumNumberOfAccounts = 3\n', 'maximumNumberOfAccounts = 100\n'),
+        ('maximumPremiumNumberOfAccounts = 4\n', 'maximumPremiumNumberOfAccounts = 100\n'))
+    for name, space in (('submodules/SettingsUI/Sources/DeleteAccountOptionsController.swift', 12),
+                        ('submodules/SettingsUI/Sources/LogoutOptionsController.swift', 12),
+                        (UI + 'Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreenSettingsActions.swift', 16)):
+        test = 'context.account.testingEnvironment {\n'
+        edit(name,
+            ('var maximumAvailableAccounts: Int = 3\n', 'var maximumAvailableAccounts: Int = 100\n'),
+            (test + ' ' * (space + 4) + 'maximumAvailableAccounts = 4\n', test + ' ' * (space + 4) + 'maximumAvailableAccounts = 100\n'),
+            ('if peer.isPremium {\n' + ' ' * (space + 12) + 'maximumAvailableAccounts = 4\n', 'if peer.isPremium {\n' + ' ' * (space + 12) + 'maximumAvailableAccounts = 100\n'))
+    edit(UI + 'Components/Settings/SettingsModel/Sources/SettingsRows.swift',
+        ('    var limit = 3\n', '    var limit = 100\n'),
+        ('!current.isTest {\n        limit = 4\n', '!current.isTest {\n        limit = 100\n'),
+        ('if other.isPremium {\n            limit = 4\n', 'if other.isPremium {\n            limit = 100\n'))
+    # no longer something Telegram Premium adds
+    edit('submodules/PremiumUI/Sources/LimitsPageComponent.swift',
+        ('= Limit.allCases.enumerated().map', '= Limit.allCases.filter({ $0 != .account }).enumerated().map'))
+
 
 def translate(edit):
     """A button beside messages in another language: one tap translates, the next shows the original."""
