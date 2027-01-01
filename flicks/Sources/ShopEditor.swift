@@ -341,7 +341,7 @@ final class ShopEditorController: UIViewController, UITextFieldDelegate, UITextV
             self.scroll.isUserInteractionEnabled = true
             self.updateSave()
             guard let product else {
-                self.message.text = error == "need_plan" ? "You have as many products as fit without a plan. The Seller plan, on your own profile, makes room for more." : FlicksController.errorText(error)
+                self.message.text = error == "need_plan" ? "You have as many products as fit without a plan. The Seller plan, in Settings under Creator Tools, makes room for more." : FlicksController.errorText(error)
                 return
             }
             let saved = self.saved

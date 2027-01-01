@@ -21,6 +21,8 @@ def apply(src, here, edit):
     flicks(edit)
     lock(edit)
     no_calls_tab(edit)
+    shutil.copy(here / 'translate/MessageTranslations.swift', src / 'submodules/TranslateUI/Sources')
+    translate(edit)
 
 def flicks(edit):
     settings_row = """        items[.myProfile]!.append(PeerInfoScreenDisclosureItem(id: 0, text: presentationData.strings.Settings_MyProfile, icon: PresentationResourcesSettings.myProfile, action: {
@@ -131,9 +133,9 @@ def flicks(edit):
         ('''        if let phone = user.phone {
             let formattedPhone = formatPhoneNumber(context: context, number: phone)
 ''', '''        let flicksUserId = user.id.id._internalGetInt64Value()
-        if user.botInfo == nil, let flicksNumbers = FlicksController.get(context).profile(userId: flicksUserId, updated: {
+        if user.botInfo == nil, FlicksController.get(context).profile(userId: flicksUserId, updated: {
             interaction.requestLayout(false)
-        }) {
+        }) != nil {
             let flicksName = EnginePeer.user(user).compactDisplayTitle
             items[.flicks]!.append(PeerInfoScreenFlicksItem(id: 11000, userId: flicksUserId, open: { index in
                 let controller: ViewController
@@ -144,15 +146,8 @@ def flicks(edit):
                 }
                 interaction.getController()?.push(controller)
             }))
-            let productCount = flicksNumbers.products ?? 0
-            if user.id == context.account.peerId {
-                items[.flicks]!.append(PeerInfoScreenDisclosureItem(id: 11001, label: productCount > 0 ? .text("\\(productCount)") : .none, text: "My Shop", icon: FlicksRowIcon.shop.image(), action: {
-                    interaction.getController()?.push(flicksShopScreen(context: context, userId: flicksUserId, name: flicksName))
-                }))
-                items[.flicks]!.append(PeerInfoScreenDisclosureItem(id: 11003, text: "Creator Tools", icon: FlicksRowIcon.stats.image(), action: {
-                    interaction.getController()?.push(flicksToolsScreen(context: context))
-                }))
-            } else if FlicksController.get(context).hasShownProducts(userId: flicksUserId) {
+            // one's own shop and tools are in Settings
+            if user.id != context.account.peerId, FlicksController.get(context).hasShownProducts(userId: flicksUserId) {
                 items[.products]!.append(PeerInfoScreenProductsItem(id: 11002, userId: flicksUserId, interaction: interaction, openAll: {
                     interaction.getController()?.push(flicksShopScreen(context: context, userId: flicksUserId, name: flicksName))
                 }))
@@ -164,7 +159,10 @@ def flicks(edit):
 '''))
     edit(profile + 'Sources/PeerInfoSettingsItems.swift',
         ('import PeerInfoData\n', 'import PeerInfoData\nimport ShelfgramFlicks\n'),
-        (settings_row, settings_row + '''        items[.myProfile]!.append(PeerInfoScreenDisclosureItem(id: 11003, text: "Creator Tools", icon: FlicksRowIcon.stats.image(), action: {
+        (settings_row, settings_row + '''        items[.myProfile]!.append(PeerInfoScreenDisclosureItem(id: 11001, text: "My Shop", icon: FlicksRowIcon.shop.image(), action: {
+            interaction.getController()?.push(flicksShopScreen(context: context, userId: context.account.peerId.id._internalGetInt64Value(), name: nil))
+        }))
+        items[.myProfile]!.append(PeerInfoScreenDisclosureItem(id: 11003, text: "Creator Tools", icon: FlicksRowIcon.stats.image(), action: {
             interaction.getController()?.push(flicksToolsScreen(context: context))
         }))
         items[.myProfile]!.append(PeerInfoScreenDisclosureItem(id: 11004, text: "Shelfgram Premium", icon: FlicksRowIcon.premium.image(), action: {
@@ -591,3 +589,193 @@ private func openChatWithoutLock(_ params: NavigateToChatControllerParams) {
             })
         }
 '''))
+
+def translate(edit):
+    """A button beside messages in another language: one tap translates, the next shows the original."""
+    edit('submodules/TelegramUIPreferences/Sources/TranslationSettings.swift',
+        ('TranslationSettings(showTranslate: false, translateChats: true', 'TranslationSettings(showTranslate: true, translateChats: true'))
+    edit('submodules/SettingsUI/Sources/Language Selection/LocalizationListControllerNode.swift',
+        ('            var showTranslate = false\n', '            var showTranslate = TranslationSettings.defaultSettings.showTranslate\n'))
+
+    chat = UI + 'Components/Chat/'
+    common = '        "//submodules/TelegramUI/Components/Chat/ChatMessageItemCommon",\n'
+    dep = '        "//submodules/TranslateUI",\n'
+    button = chat + 'ChatMessageShareButton/'
+    edit(button + 'BUILD', (common, common + '        "//submodules/AppBundle",\n'))
+    edit(button + 'Sources/ChatMessageShareButton.swift',
+        ('import AccountContext\n', 'import AccountContext\nimport AppBundle\n'),
+        ('disableComments: Bool = false, isSummarize: Bool = false) -> CGSize {', 'disableComments: Bool = false, isSummarize: Bool = false, isTranslate: Bool = false, isTranslated: Bool = false) -> CGSize {'),
+        ("""            isExpand = true
+        }
+        
+        if self.theme""", """            isExpand = true
+        }
+        if isTranslate {
+            isReplies = false
+            replyCount = 0
+            isExpand = isTranslated
+        }
+        
+        if self.theme"""),
+        ("""            if isSummarize {
+                if isExpand {
+""", """            if isTranslate {
+                // in the accent color while the translation is shown
+                let color = isTranslated ? presentationData.theme.theme.list.itemAccentColor : bubbleVariableColor(variableColor: presentationData.theme.theme.chat.message.shareButtonForegroundColor, wallpaper: presentationData.theme.wallpaper)
+                updatedIconImage = generateScaledImage(image: generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Translate"), color: color), size: CGSize(width: 20.0, height: 20.0), opaque: false)
+            } else if isSummarize {
+                if isExpand {
+"""),
+        ('            if isSummarize || message.adAttribute != nil {\n', """            if isTranslate {
+                topLabel = isTranslated ? presentationData.strings.Conversation_Translation_ShowOriginal : presentationData.strings.Conversation_ContextMenuTranslate
+            } else if isSummarize || message.adAttribute != nil {
+"""))
+
+    text = chat + 'ChatMessageTextBubbleContentNode/'
+    edit(text + 'BUILD', (common, common + dep))
+    edit(text + 'Sources/ChatMessageTextBubbleContentNode.swift',
+        ('import ChatMessageItemCommon\n', 'import ChatMessageItemCommon\nimport TranslateUI\n'),
+        ("""                        if translateToLanguage != nil || isSummarized {
+                            isTranslating = true
+                        }
+""", """                        if translateToLanguage != nil || isSummarized {
+                            isTranslating = true
+                        } else if let translation = MessageTranslations.shared.state(context: item.context, message: item.message) {
+                            switch translation {
+                            case .loading:
+                                isTranslating = true
+                            case let .translated(text, entities):
+                                rawText = text
+                                messageEntities = entities
+                            }
+                        }
+"""),
+        ('                if item.associatedData.translateToLanguage != nil {\n                    enableQuote', '                if item.associatedData.translateToLanguage != nil || MessageTranslations.shared.state(context: item.context, message: item.message) != nil {\n                    enableQuote'))
+
+    bubble = chat + 'ChatMessageBubbleItemNode/'
+    edit(bubble + 'BUILD', (common, common + dep))
+    hit = """if let shareButtonNode = %s.shareButtonNode, shareButtonNode.frame.contains(point) {"""
+    edit(bubble + 'Sources/ChatMessageBubbleItemNode.swift',
+        ('import ChatMessageItemCommon\n', 'import ChatMessageItemCommon\nimport TranslateUI\n'),
+        ('    private var shareButtonNode: ChatMessageShareButton?\n', '    private var shareButtonNode: ChatMessageShareButton?\n    private var translateButtonNode: ChatMessageShareButton?\n'),
+        ("""        var tmpWidth: CGFloat
+        if allowFullWidth {
+""", """        let needsTranslateButton = incoming && !isPreview && !isAd && !isFailed && !isEphemeralMessage && !isUnsupportedContent && !chatMessagesToTranslate(item).isEmpty
+        let needsSideButton = needsShareButton || needsTranslateButton
+
+        var tmpWidth: CGFloat
+        if allowFullWidth {
+"""),
+        ('            if (needsShareButton && !isSidePanelOpen) || isAd {\n', '            if (needsSideButton && !isSidePanelOpen) || isAd {\n'),
+        ('            if ((needsShareButton && !isSidePanelOpen) || isAd) && tmpWidth', '            if ((needsSideButton && !isSidePanelOpen) || isAd) && tmpWidth'),
+        ('        if (needsShareButton && !isSidePanelOpen) {\n', '        if (needsSideButton && !isSidePanelOpen) {\n'),
+        ('chatMessageBubblelessHasSideButtons(needsShareButton: needsShareButton,', 'chatMessageBubblelessHasSideButtons(needsShareButton: needsSideButton,'),
+        ('                needsSummarizeButton: needsSummarizeButton,\n', '                needsTranslateButton: needsTranslateButton,\n                needsSummarizeButton: needsSummarizeButton,\n'),
+        ('        needsSummarizeButton: Bool,\n', '        needsTranslateButton: Bool,\n        needsSummarizeButton: Bool,\n'),
+        ("""        if needsSummarizeButton {
+            if strongSelf.summarizeButtonNode == nil {
+""", """        // Beside a low bubble there is room for one button: Translate takes the place of Share, which the message's menu
+        // has too. The button that opens the comments stays.
+        var needsShareButton = needsShareButton
+        var needsTranslateButton = needsTranslateButton
+        if needsShareButton && needsTranslateButton && backgroundFrame.height < (needsSummarizeButton ? 108.0 : 70.0) {
+            if item.message.attributes.contains(where: { $0 is ReplyThreadMessageAttribute }) {
+                needsTranslateButton = false
+            } else {
+                needsShareButton = false
+            }
+        }
+        if needsTranslateButton {
+            if strongSelf.translateButtonNode == nil {
+                let translateButtonNode = ChatMessageShareButton()
+                strongSelf.translateButtonNode = translateButtonNode
+                strongSelf.insertSubnode(translateButtonNode, belowSubnode: strongSelf.messageAccessibilityArea)
+                translateButtonNode.pressed = { [weak strongSelf] in
+                    strongSelf?.toggleTranslation()
+                }
+            }
+        } else if let translateButtonNode = strongSelf.translateButtonNode {
+            strongSelf.translateButtonNode = nil
+            translateButtonNode.removeFromSupernode()
+        }
+        
+        if needsSummarizeButton {
+            if strongSelf.summarizeButtonNode == nil {
+"""),
+        ("""        // Outside both branches on purpose: the animated one only touches the background when the
+""", """        if let translateButtonNode = strongSelf.translateButtonNode {
+            let isTranslated = chatMessagesToTranslate(item).contains(where: { MessageTranslations.shared.state(context: item.context, message: $0) != nil })
+            let buttonSize = translateButtonNode.update(presentationData: item.presentationData, controllerInteraction: item.controllerInteraction, chatLocation: item.chatLocation, subject: item.associatedData.subject, message: EngineMessage(item.message), accountPeerId: item.context.account.peerId, disableComments: true, isTranslate: true, isTranslated: isTranslated)
+            var buttonFrame = CGRect(origin: CGPoint(x: bubblelessSideButtonsX ?? backgroundFrame.maxX + 8.0, y: backgroundFrame.maxY - buttonSize.height - 1.0), size: buttonSize)
+            if let shareButtonNode = strongSelf.shareButtonNode {
+                // laid out above: this one stands over it
+                buttonFrame.origin.x = shareButtonNode.layer.position.x - buttonSize.width * 0.5
+                buttonFrame.origin.y = shareButtonNode.layer.position.y - shareButtonNode.layer.bounds.height * 0.5 - buttonSize.height - 8.0
+            } else if let shareButtonOffset = shareButtonOffset {
+                buttonFrame.origin.x = shareButtonOffset.x
+                buttonFrame.origin.y += shareButtonOffset.y
+            }
+            let isHidden = isCurrentlyPlayingMedia || isSidePanelOpen
+            animation.animator.updatePosition(layer: translateButtonNode.layer, position: buttonFrame.center, completion: nil)
+            animation.animator.updateBounds(layer: translateButtonNode.layer, bounds: CGRect(origin: CGPoint(), size: buttonFrame.size), completion: nil)
+            animation.animator.updateAlpha(layer: translateButtonNode.layer, alpha: isHidden ? 0.0 : 1.0, completion: nil)
+            animation.animator.updateScale(layer: translateButtonNode.layer, scale: isHidden ? 0.001 : 1.0, completion: nil)
+            if let (rect, size) = strongSelf.absoluteRect {
+                translateButtonNode.updateAbsoluteRect(buttonFrame.offsetBy(dx: rect.minX, dy: rect.minY), within: size)
+            }
+        }
+
+        // Outside both branches on purpose: the animated one only touches the background when the
+"""),
+        ('                ' + hit % 'strongSelf', """                if let translateButtonNode = strongSelf.translateButtonNode, translateButtonNode.frame.contains(point) {
+                    return .fail
+                }
+                
+                """ + hit % 'strongSelf'),
+        ('        ' + hit % 'self', """        if let translateButtonNode = self.translateButtonNode, translateButtonNode.frame.contains(point) {
+            return translateButtonNode.view.hitTest(self.view.convert(point, to: translateButtonNode.view), with: event)
+        }
+        
+        """ + hit % 'self'),
+        ("""        if let summarizeButtonNode = self.summarizeButtonNode {
+            var summarizeButtonNodeFrame""", """        if let translateButtonNode = self.translateButtonNode {
+            translateButtonNode.updateAbsoluteRect(translateButtonNode.frame.offsetBy(dx: rect.minX, dy: rect.minY), within: containerSize)
+        }
+        
+        if let summarizeButtonNode = self.summarizeButtonNode {
+            var summarizeButtonNodeFrame"""),
+        ('    private func toggleSummarization() {\n', """    private func toggleTranslation() {
+        guard let item = self.item else {
+            return
+        }
+        let controllerInteraction = item.controllerInteraction
+        MessageTranslations.shared.toggle(context: item.context, messages: chatMessagesToTranslate(item), update: { [weak controllerInteraction] id in
+            controllerInteraction?.requestMessageUpdate(id, false, nil)
+        }, failed: { [weak controllerInteraction] content in
+            controllerInteraction?.displayUndo(content)
+        })
+    }
+    
+    private func toggleSummarization() {
+"""),
+        ('private func contentNodeMessagesAndClassesForItem(', """/// The messages in this bubble whose text or caption the button beside it translates.
+private func chatMessagesToTranslate(_ item: ChatMessageItem) -> [EngineRawMessage] {
+    if item.associatedData.translateToLanguage != nil || item.associatedData.hidesShareButton || item.controllerInteraction.summarizedMessageIds.contains(item.message.id) {
+        return []
+    }
+    switch item.associatedData.subject {
+    case .messageOptions, .customChatContents:
+        return []
+    default:
+        break
+    }
+    var messages: [EngineRawMessage] = []
+    for (message, _) in item.content {
+        if message.richText == nil, MessageTranslations.shared.offers(context: item.context, message: message) {
+            messages.append(message)
+        }
+    }
+    return messages
+}
+
+private func contentNodeMessagesAndClassesForItem("""))
