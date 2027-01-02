@@ -33,6 +33,7 @@ public final class FlicksProductsView: UIView {
         super.init(frame: CGRect())
         self.title.text = "Products"
         self.title.accessibilityTraits = .header
+        self.title.textAlignment = .center
         self.addSubview(self.title)
         self.rating.textAlignment = .right
         self.ratingButton.addSubview(self.rating)
@@ -60,8 +61,8 @@ public final class FlicksProductsView: UIView {
         let edge = FlicksProductsView.edge
         let gap = FlicksProductsView.gap
         self.title.textColor = text
-        self.title.frame = CGRect(x: 16.0, y: 12.0, width: 120.0, height: 26.0)
-        let ratingWidth = max(0.0, width - 152.0)
+        self.title.frame = CGRect(x: 0.0, y: 12.0, width: width, height: 26.0)
+        let ratingWidth = max(0.0, floor(width / 2.0) - 68.0)
         self.rating.textColor = gray
         if let author = products.first?.user {
             flicksSetName(self.rating, author, name: author.reviews == 0 ? "No reviews yet" : "★ \(author.rating)")
@@ -69,7 +70,7 @@ public final class FlicksProductsView: UIView {
         }
         self.ratingButton.accessibilityLabel = "Reviews, " + (self.rating.accessibilityLabel ?? self.rating.text ?? "")
         self.ratingButton.bounds = CGRect(x: 0.0, y: 0.0, width: ratingWidth, height: 44.0)
-        self.ratingButton.center = CGPoint(x: 136.0 + ratingWidth / 2.0, y: 25.0)
+        self.ratingButton.center = CGPoint(x: width - 16.0 - ratingWidth / 2.0, y: 25.0)
         self.rating.frame = CGRect(x: 0.0, y: 9.0, width: ratingWidth, height: 26.0)
         while self.cards.count > count {
             self.cards.removeLast().removeFromSuperview()

@@ -1,38 +1,32 @@
 import Foundation
 import UIKit
 import AVFoundation
-import PhotosUI
+import Photos
 import UniformTypeIdentifiers
 import Display
 import AccountContext
 
-/// Asks for a video, from the camera or the gallery, then for its caption, and posts it.
+/// Asks for a video in the gallery, as it is in a chat, or records one with the camera; then for its caption, and posts it.
 /// `covered` is told (true, false) when a page comes over the app, and (false, posted) when all of them are gone.
-func flicksCompose(context: AccountContext, from controller: ViewController, source: UIView, covered: @escaping (Bool, Bool) -> Void) {
+func flicksCompose(context: AccountContext, from controller: ViewController, camera: Bool = false, covered: @escaping (Bool, Bool) -> Void) {
     guard let window = controller.view.window, let root = window.rootViewController else {
         return
     }
     let composer = FlicksComposer(context: context, root: root, covered: covered)
-    let sheet = UIAlertController(title: "New Flick", message: nil, preferredStyle: .actionSheet)
-    if UIImagePickerController.isSourceTypeAvailable(.camera) {
-        sheet.addAction(UIAlertAction(title: "Camera", style: .default, handler: { _ in
-            composer.openCamera()
-        }))
+    if camera && UIImagePickerController.isSourceTypeAvailable(.camera) {
+        composer.openCamera()
+    } else {
+        composer.openGallery(from: controller)
     }
-    sheet.addAction(UIAlertAction(title: "Gallery", style: .default, handler: { _ in
-        composer.openGallery()
-    }))
-    sheet.addAction(UIAlertAction(title: "Cancel", style: .cancel, handler: nil))
-    sheet.popoverPresentationController?.sourceView = source
-    root.present(sheet, animated: true, completion: nil)
 }
 
-private final class FlicksComposer: NSObject, UIImagePickerControllerDelegate, UINavigationControllerDelegate, PHPickerViewControllerDelegate {
+private final class FlicksComposer: NSObject, UIImagePickerControllerDelegate, UINavigationControllerDelegate {
     private static var current: FlicksComposer?
 
     private let context: AccountContext
     private weak var root: UIViewController?
     private let covered: (Bool, Bool) -> Void
+    private var chosen = false
 
     init(context: AccountContext, root: UIViewController, covered: @escaping (Bool, Bool) -> Void) {
         self.context = context
@@ -64,14 +58,41 @@ private final class FlicksComposer: NSObject, UIImagePickerControllerDelegate, U
         self.start(picker)
     }
 
-    func openGallery() {
-        var configuration = PHPickerConfiguration()
-        configuration.filter = .videos
-        configuration.selectionLimit = 1
-        configuration.preferredAssetRepresentationMode = .current
-        let picker = PHPickerViewController(configuration: configuration)
-        picker.delegate = self
-        self.start(picker)
+    func openGallery(from controller: ViewController) {
+        FlicksComposer.current = self
+        self.covered(true, false)
+        weak var gallery: ViewController?
+        let picker = self.context.sharedContext.makeStoryMediaPickerScreen(
+            context: self.context,
+            isDark: false,
+            forCollage: false,
+            selectionLimit: nil,
+            getSourceRect: { return .zero },
+            completion: { [weak self] result, _, _, _, _, shown in
+                shown()
+                guard let self, !self.chosen else {
+                    return
+                }
+                guard let asset = result as? PHAsset, asset.mediaType == .video else {
+                    let alert = UIAlertController(title: nil, message: "Flicks are videos. Please choose a video.", preferredStyle: .alert)
+                    alert.addAction(UIAlertAction(title: "OK", style: .default, handler: nil))
+                    self.root?.present(alert, animated: true, completion: nil)
+                    return
+                }
+                self.chosen = true
+                gallery?.dismiss(animated: true)
+                self.load(asset)
+            },
+            multipleCompletion: { _, _ in },
+            dismissed: { [weak self] in
+                if let self, !self.chosen {
+                    self.finish(posted: false)
+                }
+            },
+            groupsPresented: {}
+        )
+        gallery = picker
+        controller.push(picker)
     }
 
     private func start(_ picker: UIViewController) {
@@ -112,40 +133,36 @@ private final class FlicksComposer: NSObject, UIImagePickerControllerDelegate, U
         })
     }
 
-    func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {
-        guard let provider = results.first?.itemProvider else {
-            picker.dismiss(animated: true, completion: {
-                self.finish(posted: false)
-            })
+    private func load(_ asset: PHAsset) {
+        let resources = PHAssetResource.assetResources(for: asset)
+        // a cut or slowed video has its new version beside the first one
+        guard let resource = resources.first(where: { $0.type == .fullSizeVideo }) ?? resources.first(where: { $0.type == .video }) else {
+            self.picked(nil)
             return
         }
+        let copy = FlicksComposer.newFile(URL(fileURLWithPath: resource.originalFilename))
         // a video that is only in iCloud takes a while
         let wait = UIAlertController(title: "Loading…", message: nil, preferredStyle: .alert)
-        let progress = FlicksBox<Progress?>(nil)
         let cancelled = FlicksBox<Bool>(false)
-        picker.dismiss(animated: true, completion: {
-            wait.addAction(UIAlertAction(title: "Cancel", style: .cancel, handler: { _ in
-                cancelled.value = true
-                progress.value?.cancel()
-                self.finish(posted: false)
-            }))
-            self.root?.present(wait, animated: true, completion: {
-                progress.value = provider.loadFileRepresentation(forTypeIdentifier: UTType.movie.identifier, completionHandler: { url, _ in
-                    // the file is gone when this closure ends
-                    let copy = url.flatMap { FlicksComposer.newFile($0) }
-                    let copied = url != nil && copy != nil && (try? FileManager.default.copyItem(at: url!, to: copy!)) != nil
-                    DispatchQueue.main.async {
-                        if cancelled.value {
-                            if copied, let copy {
-                                try? FileManager.default.removeItem(at: copy)
-                            }
-                            return
-                        }
-                        wait.dismiss(animated: true, completion: {
-                            self.picked(copied ? copy : nil)
-                        })
+        wait.addAction(UIAlertAction(title: "Cancel", style: .cancel, handler: { _ in
+            cancelled.value = true
+            self.finish(posted: false)
+        }))
+        let options = PHAssetResourceRequestOptions()
+        options.isNetworkAccessAllowed = true
+        self.root?.present(wait, animated: true, completion: {
+            PHAssetResourceManager.default().writeData(for: resource, toFile: copy, options: options, completionHandler: { error in
+                DispatchQueue.main.async {
+                    if cancelled.value || error != nil {
+                        try? FileManager.default.removeItem(at: copy)
                     }
-                })
+                    if cancelled.value {
+                        return
+                    }
+                    wait.dismiss(animated: true, completion: {
+                        self.picked(error == nil ? copy : nil)
+                    })
+                }
             })
         })
     }

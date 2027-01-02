@@ -193,6 +193,7 @@ public final class FlicksScreen: ViewController, UICollectionViewDataSource, UIC
             self.camera.action = { [weak self] in
                 self?.openComposer()
             }
+            self.camera.addGestureRecognizer(UILongPressGestureRecognizer(target: self, action: #selector(self.cameraHeld(_:))))
             self.camera.addShadow()
             self.root.addSubview(self.camera)
             self.bell.action = { [weak self] in
@@ -339,6 +340,7 @@ public final class FlicksScreen: ViewController, UICollectionViewDataSource, UIC
 
     override public func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
+        FlicksGifts.closed(by: self)
         self.appeared = true
         self.shownOrSelected()
     }
@@ -975,6 +977,7 @@ public final class FlicksScreen: ViewController, UICollectionViewDataSource, UIC
                 self.toast("This person doesn't accept gifts.")
                 return
             }
+            FlicksGifts.open(for: peerId, from: self)
             let premiumOptions = options.filter { $0.users == 1 }.map { CachedPremiumGiftOption(months: $0.months, currency: $0.currency, amount: $0.amount, botUrl: "", storeProductId: $0.storeProductId) }
             self.push(context.sharedContext.makeGiftOptionsController(context: context, peerId: peerId, premiumOptions: premiumOptions, hasBirthday: false, completion: nil))
         })
@@ -1104,8 +1107,15 @@ public final class FlicksScreen: ViewController, UICollectionViewDataSource, UIC
 
     // MARK: a new Flick
 
-    private func openComposer() {
-        flicksCompose(context: self.context, from: self, source: self.camera, covered: { [weak self] covered, _ in
+    /// Holding the button records a new video, a tap opens the gallery.
+    @objc private func cameraHeld(_ recognizer: UILongPressGestureRecognizer) {
+        if case .began = recognizer.state {
+            self.openComposer(camera: true)
+        }
+    }
+
+    private func openComposer(camera: Bool = false) {
+        flicksCompose(context: self.context, from: self, camera: camera, covered: { [weak self] covered, _ in
             guard let self else {
                 return
             }

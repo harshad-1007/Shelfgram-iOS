@@ -10,14 +10,16 @@ public struct FlicksProfileNumbers: Equatable {
     public let products: Int?
 }
 
-/// Flicks, followers and following side by side, for the profile page of Telegram.
+/// Flicks, followers, following and gifts side by side, over the buttons of a profile.
 public final class FlicksProfileStripView: UIView {
-    public static let height: CGFloat = 66.0
+    public static let height: CGFloat = 58.0
 
-    /// 0: Flicks, 1: followers, 2: following
+    /// 0: Flicks, 1: followers, 2: following, 3: gifts
     public var open: ((Int) -> Void)?
 
-    private let userId: Int64
+    public let userId: Int64
+    /// Telegram's own number.
+    private var gifts: Int?
     private let flicksController: FlicksController
     private var numbers: [UILabel] = []
     private var titles: [UILabel] = []
@@ -28,14 +30,14 @@ public final class FlicksProfileStripView: UIView {
         self.userId = userId
         self.flicksController = FlicksController.get(context)
         super.init(frame: CGRect())
-        for (index, title) in ["Flicks", "Followers", "Following"].enumerated() {
+        for (index, title) in ["Flicks", "Followers", "Following", "Gifts"].enumerated() {
             let button = FlicksButton(frame: CGRect())
             button.action = { [weak self] in
                 self?.open?(index)
             }
-            let number = flicksLabel(19.0, .semibold)
+            let number = flicksLabel(17.0, .semibold)
             number.textAlignment = .center
-            let label = flicksLabel(13.0)
+            let label = flicksLabel(12.0)
             label.textAlignment = .center
             label.text = title
             button.addSubview(number)
@@ -63,23 +65,24 @@ public final class FlicksProfileStripView: UIView {
 
     private func updateNumbers() {
         let known = self.flicksController.profile(userId: self.userId)
-        for (index, value) in [known?.flicks, known?.followers, known?.following].enumerated() {
+        for (index, value) in [known?.flicks, known?.followers, known?.following, self.gifts].enumerated() {
             let text = value.flatMap { flicksNumber($0) } ?? "–"
             self.numbers[index].text = text
             self.buttons[index].accessibilityLabel = (self.titles[index].text ?? "") + ", " + text
         }
     }
 
-    public func update(width: CGFloat, text: UIColor, gray: UIColor) {
+    public func update(width: CGFloat, gifts: Int?, color: UIColor) {
+        self.gifts = gifts
         self.updateNumbers()
-        let part = floor(width / 3.0)
+        let part = floor(width / CGFloat(self.buttons.count))
         for index in 0 ..< self.buttons.count {
-            self.numbers[index].textColor = text
-            self.titles[index].textColor = gray
+            self.numbers[index].textColor = color
+            self.titles[index].textColor = color.withMultipliedAlpha(0.8)
             self.buttons[index].bounds = CGRect(x: 0.0, y: 0.0, width: part, height: FlicksProfileStripView.height)
             self.buttons[index].center = CGPoint(x: part * (CGFloat(index) + 0.5), y: FlicksProfileStripView.height / 2.0)
-            self.numbers[index].frame = CGRect(x: 0.0, y: 11.0, width: part, height: 24.0)
-            self.titles[index].frame = CGRect(x: 0.0, y: 36.0, width: part, height: 18.0)
+            self.numbers[index].frame = CGRect(x: 0.0, y: 9.0, width: part, height: 22.0)
+            self.titles[index].frame = CGRect(x: 0.0, y: 32.0, width: part, height: 16.0)
         }
     }
 }

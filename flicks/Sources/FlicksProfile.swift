@@ -314,7 +314,7 @@ final class FlicksGridScreen: FlicksPageScreen {
             return
         }
         if author.me {
-            flicksCompose(context: self.context, from: self, source: self.button, covered: { [weak self] covered, posted in
+            flicksCompose(context: self.context, from: self, covered: { [weak self] covered, posted in
                 if !covered && posted {
                     self?.toast("Preparing your Flick…")
                 }

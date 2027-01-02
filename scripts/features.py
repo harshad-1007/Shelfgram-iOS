@@ -108,19 +108,11 @@ def flicks(edit):
     edit(profile + 'BUILD', (ACCOUNT, ACCOUNT + dep))
     edit(profile + 'Sources/PeerInfoProfileItems.swift',
         ('import PeerInfoData\n\nprivate let enabledPublicBioEntities', 'import PeerInfoData\nimport ShelfgramFlicks\n\nprivate let enabledPublicBioEntities'),
-        ('''    case unofficial
-    case community
-    case calls
-''', '''    case unofficial
-    case community
-    case flicks
-    case calls
-'''),
         ('''    case peerInfo
     case agentProviders
 ''', '''    case peerInfo
-    case products
     case peerActions
+    case products
     case agentProviders
 '''),
         ('''        if !isMyProfile {
@@ -137,26 +129,167 @@ def flicks(edit):
         if user.botInfo == nil, FlicksController.get(context).profile(userId: flicksUserId, updated: {
             interaction.requestLayout(false)
         }) != nil {
-            let flicksName = EnginePeer.user(user).compactDisplayTitle
-            items[.flicks]!.append(PeerInfoScreenFlicksItem(id: 11000, userId: flicksUserId, open: { index in
-                let controller: ViewController
-                if index == 0 {
-                    controller = flicksProfileScreen(context: context, userId: flicksUserId, name: flicksName)
-                } else {
-                    controller = flicksPeopleScreen(context: context, userId: flicksUserId, followers: index == 1)
-                }
-                interaction.getController()?.push(controller)
-            }))
-            // one's own shop and tools are in Settings
+            // the numbers are in the header; one's own shop and tools are in Settings
             if user.id != context.account.peerId, FlicksController.get(context).hasShownProducts(userId: flicksUserId) {
                 items[.products]!.append(PeerInfoScreenProductsItem(id: 11002, userId: flicksUserId, interaction: interaction, openAll: {
-                    interaction.getController()?.push(flicksShopScreen(context: context, userId: flicksUserId, name: flicksName))
+                    interaction.getController()?.push(flicksShopScreen(context: context, userId: flicksUserId, name: EnginePeer.user(user).compactDisplayTitle))
                 }))
             }
         }
         
         if let phone = user.phone {
             let formattedPhone = formatPhoneNumber(context: context, number: phone)
+'''))
+    # Flicks, Followers, Following and Gifts: a card in the header, over the buttons
+    edit(profile + 'Sources/PeerInfoHeaderNode.swift',
+        ('import PeerInfoData\n', 'import PeerInfoData\nimport ShelfgramFlicks\n'),
+        ('        return (self.isSettings || self.isMyProfile) ? 60.0 : 98.0\n    }\n', '''        return ((self.isSettings || self.isMyProfile) ? 60.0 : 98.0) + self.flicksStripHeight
+    }
+    /// 0: Flicks, 1: followers, 2: following, 3: gifts
+    var openFlicksNumber: ((Int) -> Void)?
+    private var flicksStripHeight: CGFloat = 0.0
+    private var flicksStrip: FlicksProfileStripView?
+    private var flicksBackgroundNode: NavigationBackgroundNode?
+'''),
+        ('        let backgroundCoverSubject: PeerInfoCoverComponent.Subject?\n', '''        var flicksUserId: Int64?
+        if !self.isSettings, !isMediaOnly, case let .user(user) = peer, user.botInfo == nil, self.isMyProfile || user.id != self.context.account.peerId {
+            let userId = user.id.id._internalGetInt64Value()
+            if FlicksController.get(self.context).profile(userId: userId, updated: { [weak self] in
+                self?.requestUpdateLayout?(false)
+            }) != nil {
+                flicksUserId = userId
+            }
+        }
+        self.flicksStripHeight = flicksUserId == nil ? 0.0 : FlicksProfileStripView.height + (self.isMyProfile ? 16.0 : 8.0)
+        
+        let backgroundCoverSubject: PeerInfoCoverComponent.Subject?
+'''),
+        ('        let bottomShadowFrame = CGRect(', '        bottomShadowHeight += self.flicksStripHeight\n        let bottomShadowFrame = CGRect('),
+        ('''                minTitleFrame.origin.y -= 83.0
+            }
+''', '''                minTitleFrame.origin.y -= 83.0
+            }
+            minTitleFrame.origin.y -= self.flicksStripHeight
+'''),
+        ('((self.isSettings || self.isMyProfile) ? 0.0 : 83.0)\n', '((self.isSettings || self.isMyProfile) ? 0.0 : 83.0) + self.flicksStripHeight\n'),
+        ('''        let rawHeight: CGFloat
+        let height: CGFloat
+''', '''        panelWithAvatarHeight += self.flicksStripHeight
+        
+        let rawHeight: CGFloat
+        let height: CGFloat
+'''),
+        ('        self.buttonsBackgroundNode.updateColor(color: contentButtonBackgroundColor, enableBlur: true, transition: transition)\n', '''        self.buttonsBackgroundNode.updateColor(color: contentButtonBackgroundColor, enableBlur: true, transition: transition)
+        
+        if let flicksUserId {
+            var flicksTransition = transition
+            let flicksStrip: FlicksProfileStripView
+            let flicksBackgroundNode: NavigationBackgroundNode
+            if let currentStrip = self.flicksStrip, let currentBackground = self.flicksBackgroundNode, currentStrip.userId == flicksUserId {
+                flicksStrip = currentStrip
+                flicksBackgroundNode = currentBackground
+            } else {
+                flicksTransition = .immediate
+                self.flicksStrip?.removeFromSuperview()
+                self.flicksBackgroundNode?.removeFromSupernode()
+                flicksBackgroundNode = NavigationBackgroundNode(color: .clear, enableBlur: true, enableSaturation: false)
+                flicksBackgroundNode.isUserInteractionEnabled = false
+                flicksStrip = FlicksProfileStripView(context: self.context, userId: flicksUserId)
+                flicksStrip.open = { [weak self] index in
+                    self?.openFlicksNumber?(index)
+                }
+                self.flicksBackgroundNode = flicksBackgroundNode
+                self.flicksStrip = flicksStrip
+                self.buttonsContainerNode.addSubnode(flicksBackgroundNode)
+                self.buttonsContainerNode.view.addSubview(flicksStrip)
+            }
+            let flicksY = self.isMyProfile ? backgroundHeight - bottomInset - 16.0 - FlicksProfileStripView.height : buttonRightOrigin.y - self.flicksStripHeight
+            let flicksFrame = CGRect(origin: CGPoint(x: stripLeft + buttonSideInset, y: flicksY), size: CGSize(width: max(1.0, width - stripLeft - stripRight - buttonSideInset * 2.0), height: FlicksProfileStripView.height))
+            if additive {
+                flicksTransition.updateFrameAdditive(node: flicksBackgroundNode, frame: flicksFrame)
+                flicksTransition.updateFrameAdditive(view: flicksStrip, frame: flicksFrame)
+            } else {
+                flicksTransition.updateFrame(node: flicksBackgroundNode, frame: flicksFrame)
+                flicksTransition.updateFrame(view: flicksStrip, frame: flicksFrame)
+            }
+            flicksBackgroundNode.update(size: flicksFrame.size, cornerRadius: 16.0, transition: flicksTransition)
+            flicksBackgroundNode.updateColor(color: contentButtonBackgroundColor, enableBlur: true, transition: flicksTransition)
+            flicksStrip.update(width: flicksFrame.width, gifts: (cachedData as? CachedUserData)?.starGiftsCount.flatMap { Int($0) }, color: contentButtonForegroundColor)
+            // gone when it comes under the navigation bar
+            let flicksAlpha = max(0.0, min(1.0, (flicksY - (navigationHeight - 30.0)) / 30.0))
+            flicksTransition.updateAlpha(node: flicksBackgroundNode, alpha: flicksAlpha * (isReduceTransparencyEnabled() ? 0.1 : 1.0))
+            flicksTransition.updateAlpha(layer: flicksStrip.layer, alpha: flicksAlpha)
+        } else if let flicksStrip = self.flicksStrip {
+            self.flicksStrip = nil
+            flicksStrip.removeFromSuperview()
+            self.flicksBackgroundNode?.removeFromSupernode()
+            self.flicksBackgroundNode = nil
+        }
+'''),
+        ('bottomHeight: !buttonKeys.isEmpty ? 81.0 : 30.0,', 'bottomHeight: (!buttonKeys.isEmpty ? 81.0 : 30.0) + self.flicksStripHeight,'))
+    edit(profile + 'Sources/PeerInfoScreen.swift',
+        ('import PeerInfoData\n', 'import PeerInfoData\nimport ShelfgramFlicks\n'),
+        ('        self.headerNode.openUniqueGift = { [weak self] _, slug in\n', '''        self.headerNode.openFlicksNumber = { [weak self] index in
+            guard let self, case let .user(user) = self.data?.peer else {
+                return
+            }
+            let userId = user.id.id._internalGetInt64Value()
+            if index == 0 {
+                self.controller?.push(flicksProfileScreen(context: self.context, userId: userId, name: EnginePeer.user(user).compactDisplayTitle))
+            } else if index < 3 {
+                self.controller?.push(flicksPeopleScreen(context: self.context, userId: userId, followers: index == 1))
+            } else if let count = (self.data?.cachedData as? CachedUserData)?.starGiftsCount, count > 0 {
+                if self.headerNode.isAvatarExpanded {
+                    self.headerNode.updateIsAvatarExpanded(false, transition: .immediate)
+                }
+                self.paneContainerNode.pendingSwitchToPaneKey = .gifts
+                self.requestLayout(animated: false)
+                if let (_, navigationHeight) = self.validLayout {
+                    self.scrollNode.view.setContentOffset(CGPoint(x: 0.0, y: max(0.0, self.paneContainerNode.frame.minY - navigationHeight)), animated: true)
+                }
+            } else {
+                self.controller?.present(UndoOverlayController(presentationData: self.presentationData, content: .info(title: nil, text: "No gifts yet", timeout: nil, customUndoText: nil), elevatedLayout: false, action: { _ in return false }), in: .current)
+            }
+        }
+        
+        self.headerNode.openUniqueGift = { [weak self] _, slug in
+'''))
+
+    # Gifts opened from a Flick: no Premium, and back to the Flick with a celebration when one was sent
+    gifts = UI + 'Components/Gifts/'
+    sent = '''Queue.mainQueue().after(0.5) {
+%(i)s    shown?.present(UndoOverlayController(
+%(i)s        presentationData: presentationData,
+%(i)s        content: .sticker(context: context, file: %(file)s, loop: true, title: "Gift has been sent", text: %(text)s, undoText: nil, customAction: nil),
+%(i)s        position: .top,
+%(i)s        action: { _ in return true }
+%(i)s    ), in: .current)
+%(i)s}
+'''
+    for name in ['GiftOptionsScreen', 'GiftSetupScreen', 'GiftViewScreen']:
+        edit(gifts + name + '/BUILD', (ACCOUNT, ACCOUNT + dep))
+    edit(gifts + 'GiftOptionsScreen/Sources/GiftOptionsScreen.swift',
+        ('import AccountContext\n', 'import AccountContext\nimport ShelfgramFlicks\n'),
+        ('state.disallowedGifts?.contains(.premium) == true\n            let isSelfGift', 'state.disallowedGifts?.contains(.premium) == true || FlicksGifts.isOpen(for: component.peerId)\n            let isSelfGift'))
+    edit(gifts + 'GiftSetupScreen/Sources/GiftSetupScreen.swift',
+        ('import AccountContext\n', 'import AccountContext\nimport ShelfgramFlicks\n'),
+        ('                    if peerId.namespace == Namespaces.Peer.CloudChannel, case let .starGift(starGift, _) = component.subject {\n                        var controllers', '''                    if FlicksGifts.isOpen(for: peerId), case let .starGift(starGift, _) = component.subject {
+                        let name = self.peerMap[peerId]?.compactDisplayTitle ?? "This person"
+                        let shown = FlicksGifts.close(navigationController)
+                        navigationController.view.addSubview(ConfettiView(frame: navigationController.view.bounds))
+                        ''' + sent % {'i': ' ' * 24, 'file': 'starGift.file', 'text': '"\\(name) will see it in their chat and profile."'} + '''                    } else if peerId.namespace == Namespaces.Peer.CloudChannel, case let .starGift(starGift, _) = component.subject {
+                        var controllers'''))
+    edit(gifts + 'GiftViewScreen/Sources/GiftViewScreen.swift',
+        ('import AccountContext\n', 'import AccountContext\nimport ShelfgramFlicks\n'),
+        ('''                        } else {
+                            let navigateToChat = {
+                                var controllers = Array(navigationController.viewControllers.prefix(1))
+''', '''                        } else if FlicksGifts.isOpen(for: recipientPeerId), let animationFile {
+                            let shown = FlicksGifts.close(navigationController)
+                            navigationController.view.addSubview(ConfettiView(frame: navigationController.view.bounds))
+                            ''' + sent % {'i': ' ' * 28, 'file': 'animationFile', 'text': '"They will see it in their chat and profile."'} + '''                        } else {
+                            let navigateToChat = {
+                                var controllers = Array(navigationController.viewControllers.prefix(1))
 '''))
     edit(profile + 'Sources/PeerInfoSettingsItems.swift',
         ('import PeerInfoData\n', 'import PeerInfoData\nimport ShelfgramFlicks\n'),
